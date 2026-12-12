@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" role="img" aria-label="Brown geometric logo with smooth white curved cutouts">
+  <rect width="180" height="180" fill="#FBF5EF"/>
+  <path fill="#593719" d="M36 29H144V151H36Z"/>
+  <!-- Fine sweeping curve separating the upper fields -->
+  <path d="M36 111.5C59.5 81.2 88.8 50.1 124.2 29"
+        fill="none" stroke="#FBF5EF" stroke-width="4.2"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Broad curved white ribbon -->
+  <path fill="#FBF5EF"
+        d="M51.7 90.7
+           C63.2 86.8 77.1 86.8 88.1 92.5
+           C95.1 96.1 100.5 103.1 107.1 110.3
+           L144 151H102.8
+           L54.1 97.1
+           C51.2 93.9 49.8 92.2 51.7 90.7Z"/>
+  <!-- Clean diagonal termination at the left edge -->
+  <path fill="#FBF5EF" d="M36 111.5L53.1 91.1L56.1 94.1L36 117.4Z"/>
+</svg>
