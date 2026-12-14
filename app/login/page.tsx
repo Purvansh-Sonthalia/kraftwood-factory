@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { BrandLogo } from "@/components/brand-logo";
+import { AndroidAppDownload } from "@/components/android-app-download";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,8 @@ export default function LoginPage() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    setAuthNotice(consumeAuthNotice());
+    const notice = consumeAuthNotice();
+    if (notice) queueMicrotask(() => setAuthNotice(notice));
   }, []);
 
   useEffect(() => {
@@ -107,6 +109,7 @@ export default function LoginPage() {
                 {form.formState.isSubmitting ? "Signing in…" : "Sign in"}
               </Button>
             </form>
+            {process.env.NEXT_PUBLIC_ANDROID_RELEASE === "true" && <AndroidAppDownload />}
           </CardContent>
         </Card>
       </div>

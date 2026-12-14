@@ -1,0 +1,97 @@
+import { getSupabaseClient } from "./supabase/client";
+export type Site = {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  timezone: string;
+  today: string;
+  is_active: boolean;
+  updated_at: string;
+};
+export type Status = {
+  affected?: number;
+  id: string;
+  name: string;
+  position: number;
+  colour: string;
+  finished: boolean;
+  is_default: boolean;
+};
+export type Diagram = {
+  id: string;
+  name: string;
+  mime: string;
+  caption: string;
+};
+export type Item = {
+  id: string;
+  name: string;
+  version: number;
+  worksite_id: string;
+  quantity: number;
+  dimensions: string;
+  notes: string;
+  priority: string;
+  target_date: string;
+  balances: Record<string, number>;
+  files: Diagram[] | null;
+};
+export type Actor = {
+  id: string;
+  name: string;
+  username: string;
+  enabled: boolean;
+};
+export type EventRow = {
+  id: number;
+  actor: string;
+  action: string;
+  occurred_at: string;
+  entity_id: string;
+  role: string;
+  before_data: unknown;
+  after_data: unknown;
+};
+export type Snapshot = {
+  manager: boolean;
+  sites: Site[];
+  statuses: Status[];
+  rows: Item[];
+  recent: EventRow[] | null;
+};
+export type Org = { id: string; name: string; role: string };
+export type Fields = Record<string, unknown>;
+export async function rpc<T>(name: string, args: Fields = {}): Promise<T> {
+  const { data, error } = await getSupabaseClient().rpc(
+    "factory_" + name,
+    args,
+  );
+  if (error) throw new Error(error.message);
+  if (data?.failure) throw new Error(data.failure);
+  return data;
+}
+export const write = (
+  org: string,
+  op: string,
+  d: Fields,
+  request = crypto.randomUUID(),
+) => rpc<{ id: string; version: number }>("write", { org, op, d, request });
+export async function media(params: Record<string, string>) {
+  const session = (await getSupabaseClient().auth.getSession()).data.session;
+  const response = await fetch("/api/diagram?" + new URLSearchParams(params), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + session?.access_token },
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+export function due(item: Item, site: Site, finished: number) {
+  if (!item.target_date || finished === item.quantity) return "";
+  const days =
+    (Date.parse(item.target_date) - Date.parse(site.today)) / 86400000;
+  return days < 0 ? "Overdue" : days < 7 ? "Upcoming" : "";
+}
+export const message = (e: unknown) =>
+  e instanceof Error ? e.message : "Please reconnect and retry.";

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
+import { AppUpdatePrompt } from "@/components/app-update-prompt";
+import { CapacitorAuthDeepLink } from "@/components/capacitor/auth-deeplink";
 
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { ThemeProvider } from "@/components/theme/theme-provider";
@@ -29,7 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-full flex flex-col font-sans">
         <ThemeScript />
         <ThemeProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider><CapacitorAuthDeepLink/><AppUpdatePrompt/>{children}</AuthProvider>
         </ThemeProvider>
       </body>
     </html>

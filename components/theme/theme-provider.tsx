@@ -25,7 +25,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(DEFAULT_THEME);
 
   useLayoutEffect(() => {
-    setThemeState(readStoredTheme());
+    queueMicrotask(() => setThemeState(readStoredTheme()));
   }, []);
 
   const setTheme = useCallback((mode: ThemeMode) => {
