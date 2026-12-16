@@ -47,7 +47,7 @@ export function InventoryApp() {
     window.addEventListener("online",poll);
     return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",poll);window.removeEventListener("online",poll);};
   },[check,user?.id]);
-  const org=selected ? access?.find(o=>o.id===selected) : access?.find(o=>o.operator)??access?.[0];
+  const org=selected ? access?.find(o=>o.id===selected) : access?.find(o=>o.operator||o.managing)??access?.[0];
   const orgId=org?.id;
   useEffect(()=>{
     if(!orgId)return;
@@ -68,7 +68,8 @@ export function InventoryApp() {
   const navigateBack=useCallback(()=>{
     if(backHref&&confirmInventoryLeave())router.push(backHref);
   },[backHref,router]);
-  const launchReports=useRead<SavedLink[]>("report_views",{org:org?.id},!!org?.operator);
+  const canOperate=!!org&&(org.operator||org.managing);
+  const launchReports=useRead<SavedLink[]>("report_views",{org:org?.id},canOperate);
   useEffect(()=>{
     if(!jump)return;
     const dialog=jumpDialog.current;
@@ -101,9 +102,9 @@ export function InventoryApp() {
   </main>;
 
   const page=section;
-  const visible=navigation.filter(([id])=>id==="settings"?org.managing:org.operator);
+  const visible=navigation.filter(([id])=>id==="settings"?org.managing:canOperate);
   const options: [string,string][] = visible.map(([section,label])=>[href(org.id,section),label]);
-  if(org.operator){
+  if(canOperate){
     options.push([href(org.id,"transactions/new",{kind:"receipt"}),"Receive stock"],
       [href(org.id,"transactions/new",{kind:"issue"}),"Issue to production"],
       [href(org.id,"reports",{source:"costs"}),"Material costs"],
@@ -133,7 +134,7 @@ export function InventoryApp() {
         </nav>}
         <ErrorText>{failure}</ErrorText>
         {page==="settings"?<Settings org={org}/>:
-          !org.operator?<section className="inv-panel"><h1>Inventory access required</h1><p>Supervisor access is managed in Factory Access.</p>
+          !canOperate?<section className="inv-panel"><h1>Inventory access required</h1><p>Supervisor access is managed in Factory Access.</p>
             <Link href={"/factory-access?org="+org.id}>Factory Access</Link></section>:
           page==="masters"?<MasterScreen key={path.join("/")} org={org.id} kind={path[1]} id={path[2]}/>:
           page==="transactions" ? path[1]?<VoucherScreen key={path.join("/")} org={org.id} id={path[1]}/>:<VoucherList org={org.id}/>:
@@ -143,7 +144,7 @@ export function InventoryApp() {
       <aside className="inv-actions" aria-label="Inventory actions">
         <details ref={actionPanel}><summary>Inventory actions</summary><nav>
           {visible.map(([id,label])=><Link key={id} aria-current={page===id?"page":undefined} href={href(org.id,id)}>{label}</Link>)}
-          {page==="transactions"&&org.operator&&<Link href={href(org.id,"transactions/new")}>New voucher</Link>}
+          {page==="transactions"&&canOperate&&<Link href={href(org.id,"transactions/new")}>New voucher</Link>}
         </nav></details>
         <details ref={shortcutPanel} className="inv-shortcuts">
           <summary>Keyboard controls</summary>

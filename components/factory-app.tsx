@@ -873,8 +873,8 @@ function Factory({
         <Link key={p} aria-current={page === p || (page === "Item" && p === "Work Items") ? "page" : undefined}
           href={factoryHref({ page: p }, org.id)} onNavigate={navigate}>{p}</Link>
       ))}
-      {inventory && <Link href={"/inventory" + (inventory.operator ? "" : "/settings") + "?org=" + org.id}>
-        {inventory.operator ? "Inventory" : "Inventory period settings"}
+      {inventory && <Link href={"/inventory" + (inventory.operator || inventory.managing ? "" : "/settings") + "?org=" + org.id}>
+        {inventory.operator || inventory.managing ? "Inventory" : "Inventory period settings"}
       </Link>}
       <button
         onClick={async () => {
@@ -921,7 +921,7 @@ function Factory({
               <button onClick={back}>‹ Back</button>
             )}
             {page !== "Settings" && <h1>{selected?.name || (page === "Item" && item ? item.name : page)}</h1>}
-            {inventory?.operator && (selected || (page === "Item" && item)) &&
+            {(inventory?.operator || inventory?.managing) && (selected || (page === "Item" && item)) &&
               <Link href={"/inventory/reports?" + new URLSearchParams({org:org.id,source:"costs",
                 ...(page === "Item" && item ? {item:item.id} : {site:selected!.id})})}>Material costs</Link>}
           </div>

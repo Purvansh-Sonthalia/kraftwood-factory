@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SelectField } from "@/components/ui/form-fields";
 import { entryMovement, entryMovements, errorMessage, inv, inventoryRequest, movementNames, type Master, type Target, type Voucher } from "@/lib/inventory/client";
 import { QuickMaster } from "./masters";
@@ -88,11 +88,20 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
  const documentDate=useRef<HTMLInputElement>(null);
  const reviewHeading=useRef<HTMLHeadingElement>(null);
  const lastLine=useRef<string>(null);
+ const focusLine=useRef<string|undefined>(undefined);
  const presets=useRead<Master[]>("masters_page",{org,category:"preset"});
  const reasons=useRead<Master[]>("masters_page",{org,category:"reason"});
  const numbering=useRead<Master[]>("masters_page",{org,category:"series"});
  const target=(v:Voucher)=>href(org,"transactions/"+v.id);
  useEffect(()=>{if(preview)reviewHeading.current?.focus();},[preview]);
+ useLayoutEffect(()=>{
+  if(!focusLine.current)return;
+  const key=focusLine.current;
+  const section=Array.from(form.current?.querySelectorAll<HTMLElement>("[data-voucher-line]")??[])
+   .find(row=>row.dataset.voucherLine===key);
+  const control=section?.querySelector<HTMLElement>("[role=combobox],input:not([type=hidden]),select,button");
+  if(control){control.focus();focusLine.current=undefined;}
+ },[draft.lines]);
  function change(patch:Partial<Draft>){
    setDraft(previous=>({...previous,...patch}));setDirty(true);setPreview(undefined);setPreviewRequest(undefined);setNotice("");
  }
@@ -152,10 +161,9 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
         .find(section=>section.dataset.voucherLine===row.key)?.querySelector<HTMLButtonElement>("[data-stock-query]")?.click();
     }},
     {keys:["Ctrl+D"],label:"Remove current line",disabled:busy||draft.lines.length<2,run:()=>change({lines:draft.lines.filter(row=>row.key!==activeLine().key)})},
-    {keys:["Ctrl+L"],label:"Save unposted draft",disabled:busy,run:()=>void action("save")},
     {keys:["Alt+X"],label:"Cancel draft",disabled:busy||!stored,run:()=>void action("cancel")},
     {keys:["Ctrl+A"],label:"Review posting",disabled:busy,run:()=>form.current?.requestSubmit()},
-  ]} hint="Use Enter or Tab to advance. After review, focus Confirm and post and press Enter."/>
+  ]} hint="Use Enter or Tab to advance. Use Ctrl+A to review, then Enter on Confirm and post."/>
   <WorksheetHeading title={stored?"Voucher draft":"New voucher"} detail={draft.kind==="transfer"?"Stock journal":movementNames[draft.kind]}>
     <Link href={href(org,"transactions")}>Voucher register</Link>
   </WorksheetHeading>
@@ -195,10 +203,17 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
     </section>
    </div>
    {draft.lines.map((row,index)=><VoucherLine key={row.key} org={org} index={index} row={row} kind={draft.kind} manual={draft.allocation==="manual"&&Number(draft.freight)>0}
-      showLot={draft.show_lot} patch={patch=>update(row.key,patch)} create={()=>setQuick({key:row.key})} remove={draft.lines.length>1?()=>change({lines:draft.lines.filter(x=>x.key!==row.key)}):undefined}/>)}
+      showLot={draft.show_lot} patch={patch=>update(row.key,patch)} create={()=>setQuick({key:row.key})} remove={draft.lines.length>1?()=>{
+        const neighbor=draft.lines[index+1]??draft.lines[index-1];
+        focusLine.current=neighbor?.key;
+        change({lines:draft.lines.filter(x=>x.key!==row.key)});
+      }:undefined}/>)}
    <div className="inv-controls">
-    <button type="button" disabled={busy||draft.lines.length>=100} onClick={()=>change({lines:[...draft.lines,line({source_id:draft.lines.at(-1)?.source_id,destination_id:draft.lines.at(-1)?.destination_id})]})}>Add line</button>
-    <button type="button" disabled={busy} onClick={()=>void action("save")}>Save draft <ShortcutKey>Ctrl+L</ShortcutKey></button>
+    <button type="button" disabled={busy||draft.lines.length>=100} onClick={()=>{
+      const next=line({source_id:draft.lines.at(-1)?.source_id,destination_id:draft.lines.at(-1)?.destination_id});
+      focusLine.current=next.key;change({lines:[...draft.lines,next]});
+    }}>Add line</button>
+    <button type="button" disabled={busy} onClick={()=>void action("save")}>Save draft</button>
     {stored&&<button type="button" disabled={busy} onClick={()=>void action("cancel")}>Cancel draft</button>}
     <button type="submit" className="inv-primary" disabled={busy}>Preview posting <ShortcutKey>Ctrl+A</ShortcutKey></button>
    </div>

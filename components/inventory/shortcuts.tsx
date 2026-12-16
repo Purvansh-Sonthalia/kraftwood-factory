@@ -24,6 +24,10 @@ export function inventoryOverlayOpen() {
   return !!document.querySelector('.inventory dialog[open], .inventory [role="dialog"], [role="combobox"][aria-expanded="true"]');
 }
 
+function inventoryModalOpen() {
+  return !!document.querySelector('.inventory dialog[open], .inventory [role="dialog"]');
+}
+
 export function ShortcutKey({ children }: { children: string }) {
   return <kbd className="inv-key" aria-hidden="true">{children}</kbd>;
 }
@@ -33,7 +37,10 @@ export function InventoryShortcuts({ commands, hint }: { commands: Shortcut[]; h
   useEffect(() => {
     if (!slot) return;
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.repeat || inventoryOverlayOpen()) return;
+      // Searchable pickers stay open while their combobox has focus. Tally
+      // commands such as Ctrl+A must still work from those fields; only a
+      // modal editor should suspend the page's shortcuts.
+      if (event.defaultPrevented || event.isComposing || event.repeat || inventoryModalOpen()) return;
       const command = commands.find(item => !item.disabled && item.keys.some(key => matches(event, key)));
       if (!command) return;
       event.preventDefault();
@@ -58,8 +65,10 @@ export function advanceInventoryForm(event: ReactKeyboardEvent<HTMLFormElement>)
   const target=event.target;
   if (!(target instanceof HTMLElement) || target.getAttribute("aria-expanded")==="true") return;
   const boundary=event.ctrlKey&&(event.key==="Home"||event.key==="End");
-  const advance=!event.ctrlKey&&event.key==="Enter"&&target instanceof HTMLInputElement &&
-    !["button","submit","file","checkbox","radio"].includes(target.type);
+  const advance=!event.ctrlKey&&event.key==="Enter"&&(
+    (target instanceof HTMLInputElement && !["button","submit","file","checkbox","radio"].includes(target.type)) ||
+    target instanceof HTMLSelectElement
+  );
   if(!boundary&&!advance)return;
   const controls=[...event.currentTarget.querySelectorAll<HTMLElement>("input:not([type=hidden]),select,textarea,button[type=submit]")]
     .filter(el=>!el.matches(":disabled,[hidden]")&&el.getClientRects().length);
