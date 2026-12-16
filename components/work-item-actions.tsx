@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { Sheet } from "./factory-editor";
 import { SelectField } from "./ui/form-fields";
-import { rpc, message, type Item, type Site } from "@/lib/factory";
+import { rpc, message, canWorkAt, type Item, type Site } from "@/lib/factory";
 
 export function EditItemButton({
   item,
@@ -45,7 +46,8 @@ export function ItemRow({
   disabled,
   checked,
   onSelect,
-  open,
+  href,
+  onNavigate,
   onProgress,
   onEdit,
   meter,
@@ -56,7 +58,8 @@ export function ItemRow({
   disabled: boolean;
   checked: boolean | undefined;
   onSelect: () => void;
-  open: () => void;
+  href: string;
+  onNavigate: (event: { preventDefault: () => void }) => void;
   onProgress: () => void;
   onEdit: () => void;
   meter: ReactNode;
@@ -117,14 +120,11 @@ export function ItemRow({
         }
       }}
     >
-      <button
+      {selecting ? <button
         className="row item-hit"
-        disabled={disabled || (selecting && !editable)}
+        disabled={disabled || !editable}
         aria-pressed={checked}
-        onClick={() => {
-          if (selecting) onSelect();
-          else open();
-        }}
+        onClick={onSelect}
       >
         {selecting && editable && (
           <span aria-hidden className="pick-mark">
@@ -132,7 +132,8 @@ export function ItemRow({
           </span>
         )}
         {children}
-      </button>
+      </button> : disabled ? <div className="row item-hit">{children}</div> :
+        <Link className="row item-hit" href={href} onNavigate={onNavigate}>{children}</Link>}
       {editable ? (
         <button
           type="button"
@@ -180,7 +181,7 @@ export function SelectionBar({
   const request = useRef(crypto.randomUUID());
   const moving = op === "move";
   const targets = sites.filter(
-    (s) => s.is_active && items.some((i) => i.worksite_id !== s.id),
+    (s) => canWorkAt(s) && items.some((i) => i.worksite_id !== s.id),
   );
   const affected = moving ? items.filter((i) => i.worksite_id !== dest) : items;
   function begin(action: "move" | "trash") {

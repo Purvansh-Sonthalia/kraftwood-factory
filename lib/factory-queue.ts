@@ -76,11 +76,37 @@ export async function flush(
   org: string,
   versions: Record<string, number>,
 ) {
-  let count = 0;
+  // A reconnect and an editor save can happen together. Process each local
+  // queue once, while allowing jobs enqueued during a run to follow it.
+  const previous = activeFlushes.get(scope) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then((completed) => {
+    for (const [id, version] of completed?.saved ?? [])
+      versions[id] = Math.max(versions[id] ?? 0, version);
+    return flushPending(scope, org, versions);
+  });
+  activeFlushes.set(scope, run);
+  try {
+    return await run;
+  } finally {
+    if (activeFlushes.get(scope) === run) activeFlushes.delete(scope);
+  }
+}
+
+type UploadResult = { saved: Map<string, number>; failures: string[] };
+const activeFlushes = new Map<string, Promise<UploadResult>>();
+
+async function flushPending(
+  scope: string,
+  org: string,
+  versions: Record<string, number>,
+): Promise<UploadResult> {
+  const saved = new Map<string, number>();
   const failures: string[] = [];
+  const unavailable = new Set<string>();
   for (const job of await pending(scope)) {
+    if (unavailable.has(job.id)) continue;
     try {
-      if (!versions[job.id]) {
+      if (!versions[job.id] && job.version === undefined) {
         const current = await rpc<Snapshot>("read", {
           org,
           page: "Item",
@@ -129,35 +155,38 @@ export async function flush(
         job.version = versions[job.id];
         await queue((s) => s.put(job));
       }
-      const result = await write(
-        org,
-        "attach",
-        {
+      const attach = () =>
+        write(org, "attach", {
           ...job.uploaded,
           id: job.id,
           name: job.file.name,
           replaces: job.replaces,
           caption: job.caption,
-          version: job.version,
-        },
-        job.request,
-      );
-      versions[job.id] = result.version;
-      await queue((s) => s.delete(job.request));
-      count++;
-    } catch (e) {
-      if (e instanceof Error && e.message.includes("Refresh")) {
-        const current = await rpc<Snapshot>("read", {
-          org,
-          page: "Item",
-          target: job.id,
-        });
-        job.version = current.rows[0]?.version;
+          version: job.version ?? versions[job.id],
+        }, job.request);
+      let result;
+      try {
+        result = await attach();
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("Refresh")) throw error;
+        const current = await rpc<Snapshot>("read", { org, page: "Item", target: job.id });
+        const version = current.rows[0]?.version;
+        if (!version || version === (job.version ?? versions[job.id])) {
+          unavailable.add(job.id);
+          throw error;
+        }
+        // A stale version rejection leaves the request ID free for a retry.
+        job.version = versions[job.id] = version;
         await queue((s) => s.put(job));
+        result = await attach();
       }
+      versions[job.id] = result.version;
+      saved.set(job.id, result.version);
+      await queue((s) => s.delete(job.request));
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("Refresh")) unavailable.add(job.id);
       failures.push(job.file.name + " · " + message(e));
     }
   }
-  if (failures.length) throw new Error(failures.join(" / "));
-  return count;
+  return { saved, failures };
 }

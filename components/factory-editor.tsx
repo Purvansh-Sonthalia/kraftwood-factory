@@ -4,6 +4,8 @@ import {
   type Fields,
   type Item,
   type Status,
+  type Priority,
+  canWorkAt,
   type Site,
   type Snapshot,
   type Diagram,
@@ -13,22 +15,25 @@ import {
 import { captureDiagramPhoto } from "@/lib/diagram-camera";
 import { allocateUniqueCode, suggestWorksiteCode } from "@/lib/worksite-code";
 import { generateUsername } from "@/lib/username";
+import { Capacitor } from "@capacitor/core";
 export type Editor = {
   op: string;
   item?: Item;
   site?: Site;
   status?: Status;
+  priority?: Priority;
   file?: Diagram;
 };
 const titles: Record<string, string> = {
   create: "Add work item",
-  duplicate: "Duplicate item",
   edit: "Edit work item",
   move: "Move to worksite",
   site: "Worksite",
   progress: "Update status",
   status: "Production status",
   retire: "Remove status",
+  priority: "Priority",
+  retire_priority: "Remove priority",
   supervisor: "Create supervisor",
   attach: "Add diagrams",
   caption: "Edit caption",
@@ -108,79 +113,131 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
     />
   );
 }
-export function Viewer({
-  org,
-  file,
-  close,
-}: {
+export function Viewer({ org, file, files, select, close }: {
   org: string;
   file: Diagram;
+  files: Diagram[];
+  select: (file: Diagram) => void;
   close: () => void;
 }) {
-  const [page, setPage] = useState(1),
-    [zoom, setZoom] = useState(1),
-    [pages, setPages] = useState(1),
-    [url, setUrl] = useState(""),
-    [error, setError] = useState("");
+  const [documents, setDocuments] = useState(false);
+  const [selection, setSelection] = useState({ attachment: file.id, page: 1, zoom: 1 });
+  const [preview, setPreview] = useState<{ key: string; url?: string; pages?: number; error?: string }>();
+  const [downloadError, setDownloadError] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  const viewer = useRef<HTMLDivElement>(null);
+  const page = selection.attachment === file.id ? selection.page : 1;
+  const zoom = selection.attachment === file.id ? selection.zoom : 1;
+  const requestKey = file.id + ":" + page;
+  const image = preview?.key === requestKey ? preview : undefined;
+  const pages = preview?.key.startsWith(file.id + ":") ? preview.pages ?? 1 : 1;
+  const index = files.findIndex((entry) => entry.id === file.id);
+  const pdfs = files.filter((entry) => entry.mime === "application/pdf");
+  useEffect(() => { viewer.current?.focus(); }, []);
   useEffect(() => {
-    let active = true,
-      link = "";
-    media({ org, id: file.id, page: String(page) })
-      .then(async (r) => {
-        const blob = await r.blob();
-        if (active) {
-          setPages(Number(r.headers.get("X-Pages")));
-          link = URL.createObjectURL(blob);
-          setUrl(link);
-        }
-      })
-      .catch((e) => {
-        if (active) setError(message(e));
-      });
+    let link: string | undefined;
+    const controller = new AbortController();
+    media({ org, id: file.id, page: String(page) }, controller.signal).then(async (response) => {
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      link = URL.createObjectURL(blob);
+      setPreview({ key: requestKey, url: link, pages: Number(response.headers.get("X-Pages")) || 1 });
+    }).catch((e) => {
+      if (!controller.signal.aborted) setPreview({ key: requestKey, error: message(e) });
+    });
     return () => {
-      active = false;
+      controller.abort();
       if (link) URL.revokeObjectURL(link);
     };
-  }, [org, file.id, page]);
-  function change(n: number) {
-    setUrl("");
-    setError("");
-    setPage(n);
+  }, [org, file.id, page, requestKey]);
+  function choose(entry?: Diagram) {
+    if (!entry) return;
+    setSelection({ attachment: entry.id, page: 1, zoom: 1 });
+    setDocuments(false);
+    setDownloadError("");
+    select(entry);
+  }
+  function changePage(next: number) {
+    setSelection({ attachment: file.id, page: next, zoom });
+  }
+  async function download() {
+    setDownloadError("");
+    setDownloading(true);
+    try {
+      const blob = await (await media({ org, id: file.id, download: "1" })).blob();
+      const filename = file.name.replace(/[\\/]/g, "_").replace(/^\.+/, "") || "diagram";
+      if (Capacitor.isNativePlatform()) {
+        const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+          import("@capacitor/filesystem"), import("@capacitor/share"),
+        ]);
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        const saved = await Filesystem.writeFile({
+          path: "factory-downloads/" + crypto.randomUUID() + "/" + filename,
+          data, directory: Directory.Cache, recursive: true,
+        });
+        try { await Share.share({ files: [saved.uri], title: filename }); }
+        finally { await Filesystem.deleteFile({ path: saved.uri }).catch(() => undefined); }
+      } else {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+      }
+    } catch (e) {
+      setDownloadError(message(e));
+    } finally {
+      setDownloading(false);
+    }
   }
   return (
     <Sheet title={file.caption || file.name} close={close}>
-      <div className="bar">
-        <button disabled={zoom <= 1} onClick={() => setZoom(zoom - 1)}>
-          −
-        </button>
-        {zoom}×
-        <button disabled={zoom >= 5} onClick={() => setZoom(zoom + 1)}>
-          +
-        </button>
-        {pages > 1 && (
-          <>
-            <button disabled={page === 1} onClick={() => change(page - 1)}>
-              Previous
-            </button>
-            {page}/{pages}
-            <button disabled={page === pages} onClick={() => change(page + 1)}>
-              Next
-            </button>
-          </>
-        )}
-      </div>
-      <div className="preview" onContextMenu={(e) => e.preventDefault()}>
-        {url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            alt={file.name}
-            draggable={false}
-            src={url}
-            style={{ width: zoom * 100 + "%", maxWidth: "none" }}
-          />
-        ) : (
-          error || "Loading…"
-        )}
+      <div className="diagram-viewer" ref={viewer} onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          choose(files[index + (e.key === "ArrowLeft" ? -1 : 1)]);
+        }
+        if (e.key === "PageUp" || e.key === "PageDown") {
+          e.preventDefault();
+          changePage(Math.max(1, Math.min(pages, page + (e.key === "PageUp" ? -1 : 1))));
+        }
+      }} tabIndex={0}>
+        <div className="bar">
+          <button onClick={() => choose(files[index - 1])} disabled={index <= 0}>‹ Previous</button>
+          <span>{index + 1} / {files.length}</span>
+          <button onClick={() => choose(files[index + 1])} disabled={index >= files.length - 1}>Next ›</button>
+          {!!pdfs.length && <button aria-expanded={documents} onClick={() => setDocuments(!documents)}>Documents</button>}
+          <button onClick={download} disabled={downloading}>{downloading ? "Preparing…" : "Download original"}</button>
+        </div>
+        {downloadError && <p role="alert">{downloadError}</p>}
+        {documents && <div className="document-list">{pdfs.map((entry) =>
+          <button onClick={() => choose(entry)} key={entry.id}>{entry.caption || entry.name}</button>
+        )}</div>}
+        <div className="preview" aria-busy={!image}>
+          {image?.url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img alt={file.caption || file.name} draggable={false} src={image.url}
+              style={{ width: zoom * 100 + "%", maxWidth: "none" }} />
+          ) : image?.error ? <p role="alert">{image.error}</p> : <p>Loading preview…</p>}
+        </div>
+        <div className="bar">
+          <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setSelection({ attachment: file.id, page, zoom: zoom - 1 })}>−</button>
+          <span>{zoom}×</span>
+          <button aria-label="Zoom in" disabled={zoom >= 5} onClick={() => setSelection({ attachment: file.id, page, zoom: zoom + 1 })}>+</button>
+          {file.mime === "application/pdf" && <>
+            <button disabled={page <= 1} onClick={() => changePage(page - 1)}>Previous page</button>
+            <span>Page {page} of {pages}</span>
+            <button disabled={page >= pages} onClick={() => changePage(page + 1)}>Next page</button>
+          </>}
+        </div>
       </div>
     </Sheet>
   );
@@ -277,8 +334,8 @@ export function EditorForm({
   error: string;
   scope: string;
 }) {
-  const { op, item, site, status, file } = editor;
-  const editing = ["create", "duplicate", "edit"].includes(op);
+  const { op, item, site, status, priority, file } = editor;
+  const editing = ["create", "edit"].includes(op);
   const repeatable = op === "create" || (op === "site" && !site);
   const draftKey =
     scope +
@@ -289,7 +346,10 @@ export function EditorForm({
     ":" +
     (item?.version ?? 0);
   const [draft] = useState<Record<string, string>>(() =>
-    editing ? JSON.parse(localStorage.getItem(draftKey) || "{}") : {},
+    {
+      try { return editing ? JSON.parse(localStorage.getItem(draftKey) || "{}") : {}; }
+      catch { return {}; }
+    },
   );
   const [qty, setQty] = useState(draft.quantity ?? String(item?.quantity || 1));
   const [source, setSource] = useState("");
@@ -301,7 +361,7 @@ export function EditorForm({
   const balances = Object.keys(item?.balances ?? {});
   const remaining = file
     ? 1
-    : 20 - (op === "attach" ? item?.files?.length || 0 : 0);
+    : 20 - (item?.files?.length || 0);
   const reduction =
     op === "edit" ? (item?.quantity || 0) - Number(qty || 1) : 0;
   function add(list: File[]) {
@@ -356,13 +416,19 @@ export function EditorForm({
       d.id = item.id;
       d.version = item.version;
     }
-    if (status) d.id = status.id;
+    if (op === "edit" && !d.priority_id)
+      d.priority_id = data.priorities.find((entry) => entry.is_default)?.id;
+    if (status || priority) d.id = (status ?? priority)?.id;
+    if (op === "retire_priority") {
+      d.affected = priority?.affected ?? 0;
+      if (!confirm("Reassign work items and remove this priority?")) return;
+    }
     if (op === "retire") d.affected = status?.affected;
     if (op === "site" && site) {
       d.id = site.id;
       d.updated_at = site.updated_at;
     }
-    for (const key of ["copy", "finished", "default", "active", "enabled"])
+    for (const key of ["finished", "default", "active", "enabled"])
       d[key] = f.has(key);
     if (op === "caption") d.attachment = file?.id;
     if (op === "attach" && file) {
@@ -425,6 +491,7 @@ export function EditorForm({
       }}
     >
       <form
+        data-factory-dirty={dirty}
         onSubmit={submit}
         onChange={(e) => {
           setDirty(true);
@@ -454,22 +521,19 @@ export function EditorForm({
             </button>
           </small>
         )}
-        {["create", "duplicate", "move"].includes(op) && (
+        {op === "create" && site && canWorkAt(site) && <input type="hidden" name="site" value={site.id} />}
+        {(op === "move" || (op === "create" && !canWorkAt(site))) && (
           <SelectField
             label="Worksite"
             name="site"
             required
-            defaultValue={
-              draft.site ||
-              site?.id ||
-              (op === "duplicate" ? item?.worksite_id : "")
-            }
+            defaultValue={draft.site ?? ""}
           >
             <option value="">Choose worksite</option>
             {data.sites
               .filter(
                 (w) =>
-                  w.is_active && (op !== "move" || w.id !== item?.worksite_id),
+                  canWorkAt(w) && (op !== "move" || w.id !== item?.worksite_id),
               )
               .map((w) => (
                 <option key={w.id} value={w.id}>
@@ -489,6 +553,7 @@ export function EditorForm({
                 pattern=".*\S.*"
               />
             </label>
+            <div className="item-field-pair">
             <label>
               Quantity
               <input
@@ -502,6 +567,14 @@ export function EditorForm({
                 onChange={(e) => setQty(e.target.value)}
               />
             </label>
+            <label>
+              Dimensions
+              <textarea
+                name="dimensions"
+                defaultValue={draft.dimensions ?? item?.dimensions}
+              />
+            </label>
+            </div>
             {reduction > 0 && (
               <fieldset>
                 Remove {reduction} units{" "}
@@ -523,13 +596,14 @@ export function EditorForm({
                     ))}
               </fieldset>
             )}
-            <label>
-              Dimensions
-              <textarea
-                name="dimensions"
-                defaultValue={draft.dimensions ?? item?.dimensions}
-              />
-            </label>
+            <div className="item-field-pair">
+              <label>Target date <input type="date" name="date" defaultValue={draft.date ?? item?.target_date ?? ""} /></label>
+              <SelectField label="Priority" name="priority_id"
+                defaultValue={draft.priority_id ?? item?.priority_id ?? data.priorities.find((p) => p.name === draft.priority)?.id ?? ""}>
+                <option value="">Use default ({data.priorities.find((p) => p.is_default)?.name ?? "Normal"})</option>
+                {data.priorities.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </SelectField>
+            </div>
             <label>
               Notes
               <textarea
@@ -537,49 +611,24 @@ export function EditorForm({
                 defaultValue={draft.notes ?? item?.notes}
               />
             </label>
-            <details>
-              <summary>More details</summary>
-              <label>
-                Target completion
-                <input
-                  type="date"
-                  name="date"
-                  defaultValue={
-                    draft.date ?? (op === "edit" ? item?.target_date : "")
-                  }
-                />
-              </label>
-              <SelectField
-                label="Priority"
-                name="priority"
-                defaultValue={
-                  draft.priority ?? (op === "edit" ? item?.priority : "Normal")
-                }
-              >
-                <option value="Normal">Normal</option>
-                <option value="High">High</option>
-                <option value="Urgent">Urgent</option>
-              </SelectField>
-            </details>
-            {op === "duplicate" && (
-              <label>
-                <input name="copy" type="checkbox" /> Copy diagrams
-              </label>
-            )}
           </>
         )}
-        {(op === "create" || op === "attach") && (
+        {(editing || op === "attach") && (
           <fieldset>
             <legend>
-              Diagrams · {files.length}/{remaining}
+              Diagrams · {(editing ? item?.files?.length ?? 0 : 0) + files.length}/{editing ? 20 : remaining}
             </legend>
+            {editing && !!item?.files?.length && <ul className="editor-diagrams">
+              {item.files.map((entry) => <li key={entry.id}>{entry.caption || entry.name}</li>)}
+            </ul>}
             <div className="bar">
               <label className="control">
                 Choose files
                 <input
                   hidden
                   type="file"
-                  multiple
+                  multiple={remaining > 1}
+                  disabled={busy || files.length >= remaining}
                   accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
                   onChange={(e) => {
                     add(Array.from(e.target.files || []));
@@ -638,7 +687,7 @@ export function EditorForm({
                 <input type="hidden" name="active" value="true" />
               )}
             </label>
-            <small>Worksite changes also affect Attendance.</small>
+            <small>These settings apply only to Factory.</small>
           </>
         )}
         {op === "progress" && (
@@ -686,6 +735,7 @@ export function EditorForm({
               <option value="">Choose status</option>
               {options.filter((o) => o.key !== source)}
             </SelectField>
+            <label>Remarks (optional)<textarea name="remarks" maxLength={1000} rows={3} /></label>
             {destination && item && (
               <small>
                 After saving ·{" "}
@@ -709,29 +759,21 @@ export function EditorForm({
             )}
           </>
         )}
-        {op === "status" && (
+        {(op === "status" || op === "priority") && (
           <>
             <label>
               Name
-              <input required name="name" defaultValue={status?.name} />
+              <input required name="name" defaultValue={(status ?? priority)?.name} />
             </label>
             <label>
               Colour
               <input
                 type="color"
                 name="colour"
-                defaultValue={status?.colour || "#0284c7"}
+                defaultValue={(status ?? priority)?.colour || "#0284c7"}
               />
             </label>
-            <label>
-              Display order
-              <input
-                type="number"
-                required
-                name="position"
-                defaultValue={status?.position ?? data.statuses.length + 1}
-              />
-            </label>
+            {op === "status" && (
             <label>
               <input
                 type="checkbox"
@@ -739,15 +781,15 @@ export function EditorForm({
                 defaultChecked={status?.finished}
               />{" "}
               Counts as finished
-            </label>
+            </label>)}
             <label>
               <input
                 type="checkbox"
                 name="default"
-                defaultChecked={status?.is_default}
-                disabled={status?.is_default}
+                defaultChecked={(status ?? priority)?.is_default}
+                disabled={(status ?? priority)?.is_default}
               />{" "}
-              Default for new units
+              {op === "status" ? "Default for new units" : "Default for new items"}
             </label>
           </>
         )}
@@ -766,6 +808,12 @@ export function EditorForm({
           >
             <option value="">Choose replacement</option>
             {options.filter((o) => o.key !== status?.id)}
+          </SelectField>
+        )}
+        {op === "retire_priority" && (
+          <SelectField label={"Replace " + priority?.name + " on " + (priority?.affected ?? 0) + " work items with"} name="replacement" required>
+            <option value="">Choose replacement</option>
+            {data.priorities.filter((p) => p.id !== priority?.id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </SelectField>
         )}
         {op === "supervisor" && (

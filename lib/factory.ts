@@ -7,7 +7,17 @@ export type Site = {
   timezone: string;
   today: string;
   is_active: boolean;
+  completed_at: string | null;
+  ready?: boolean;
   updated_at: string;
+};
+export type Priority = {
+  id: string;
+  name: string;
+  colour: string;
+  position: number;
+  is_default: boolean;
+  affected?: number;
 };
 export type Status = {
   affected?: number;
@@ -33,6 +43,7 @@ export type Item = {
   dimensions: string;
   notes: string;
   priority: string;
+  priority_id: string;
   target_date: string;
   balances: Record<string, number>;
   files: Diagram[] | null;
@@ -58,8 +69,14 @@ export type Snapshot = {
   sites: Site[];
   statuses: Status[];
   rows: Item[];
-  recent: EventRow[] | null;
+  priorities: Priority[];
+  summary?: Record<string, Production> | null;
+  list_total?: number;
+  list_units?: number;
+  list_cursor?: { id: string; date: string } | null;
 };
+export type Production = { items: number; units: number; balances: Record<string, number> };
+export const canWorkAt = (site?: Site) => !!site?.is_active && !site.completed_at;
 export type Org = { id: string; name: string; role: string };
 export type Fields = Record<string, unknown>;
 export async function rpc<T>(name: string, args: Fields = {}): Promise<T> {
@@ -77,12 +94,13 @@ export const write = (
   d: Fields,
   request = crypto.randomUUID(),
 ) => rpc<{ id: string; version: number }>("write", { org, op, d, request });
-export async function media(params: Record<string, string>) {
+export async function media(params: Record<string, string>, signal?: AbortSignal) {
   const session = (await getSupabaseClient().auth.getSession()).data.session;
   const response = await fetch("/api/diagram?" + new URLSearchParams(params), {
     method: "POST",
     headers: { Authorization: "Bearer " + session?.access_token },
     cache: "no-store",
+    signal,
   });
   if (!response.ok) throw new Error(await response.text());
   return response;

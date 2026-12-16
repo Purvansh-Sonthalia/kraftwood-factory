@@ -127,6 +127,24 @@ export async function POST(req: Request) {
   }
   try {
     if (file_key) return await prepare(target, file_key);
+    if (query.has("download")) {
+      const { data, error } = await client.rpc("factory_diagram_download", { org, target });
+      if (error || !data?.file) return new Response("Diagram unavailable.", { status: 403 });
+      const { data: original } = await bucket.download(org + "/" + data.file);
+      if (!original) return new Response("Original unavailable.", { status: 404 });
+      const filename = String(data.name || "diagram").replace(/[\\/\u0000-\u001f\u007f]/g, "_");
+      const encodedName = encodeURIComponent(filename).replace(/['()*]/g, (c) =>
+        "%" + c.charCodeAt(0).toString(16).toUpperCase(),
+      );
+      return new Response(original, {
+        headers: {
+          "Content-Type": data.mime,
+          "Content-Disposition": "attachment; filename*=UTF-8''" + encodedName,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
     const page_no = Number(query.get("page") || 1),
       thumbnail = query.has("thumb");
     const { data, error } = await client.rpc("factory_diagram_preview", {

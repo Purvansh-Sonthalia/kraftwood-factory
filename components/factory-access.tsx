@@ -54,7 +54,7 @@ export function FactoryAccess({
           </button>
         </header>
         <p>
-          Enabled supervisors can view all active worksites. Changes apply when
+          Enabled supervisors can manage work items and worksites across Factory. Changes apply when
           you save.
         </p>
         <input

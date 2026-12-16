@@ -8,7 +8,13 @@ import {
 import { useState, useEffect, useRef, useCallback } from "react";
 import SettingsPage from "@/components/factory-settings";
 import { FactoryAccess, type Changes } from "@/components/factory-access";
-import { Activity, describe } from "@/components/factory-activity";
+import { ActivityFeed } from "@/components/factory-activity";
+import { SortableConfiguration } from "@/components/factory-configuration";
+import { ItemHistory } from "@/components/factory-history";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { canWorkAt, type Production, type Status, type Priority } from "@/lib/factory";
+import { factoryHref, factoryView, factoryPages, adminPage, type View } from "@/lib/factory-navigation";
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { RequireAuth } from "@/components/auth/require-auth";
@@ -33,7 +39,6 @@ import {
   type Diagram,
   type Actor,
   type Item,
-  type EventRow,
 } from "@/lib/factory";
 import {
   clearLocal,
@@ -42,7 +47,7 @@ import {
   cancelUpload,
   pendingNames,
 } from "@/lib/factory-queue";
-import "./factory.css";
+
 
 export default function HomePage() {
   return (
@@ -54,16 +59,17 @@ export default function HomePage() {
 function Access() {
   const { user, signOut } = useAuth();
   const previous = useRef<Org[]>([]);
+  const query = useSearchParams();
+  const router = useRouter();
   const [orgs, setOrgs] = useState<Org[]>([]),
-    [error, setError] = useState(""),
-    [current, select] = useState("");
+    [error, setError] = useState("");
+  const current = query.get("org");
   const check = useCallback(async () => {
     try {
       const allowed = await rpc<Org[]>("access");
       for (const old of previous.current) {
         if (
-          old.role !== "supervisor" &&
-          !allowed.some((o) => o.id === old.id && o.role !== "supervisor")
+          !allowed.some((o) => o.id === old.id && o.role === old.role)
         ) {
           void clearLocal("factory:" + user?.id + ":" + old.id);
         }
@@ -116,28 +122,23 @@ function Access() {
       scope={"factory:" + user.id + ":" + org.id}
       org={org}
       orgs={orgs}
-      select={select}
+      select={(id) => router.push(factoryHref({ page: "Dashboard" }, id))}
     />
   );
 }
-const pages = [
-  "Dashboard",
-  "Worksites",
-  "Work Items",
-  "Activity",
-  "Recycle Bin",
-  "Statuses",
-  "Factory Access",
-  "Settings",
-];
-const empty: Snapshot = {
-  manager: false,
-  sites: [],
-  statuses: [],
-  rows: [],
-  recent: null,
-};
-type View = { page: string; site?: string; id?: string };
+const empty: Snapshot = { manager: false, sites: [], statuses: [], priorities: [], rows: [] };
+const PAGE_CACHE_LIFETIME = 20_000;
+function listFilters(site?: string) {
+  const query = new URLSearchParams(window.location.search);
+  return {
+    site_id: site ?? null,
+    search_term: query.get("q")?.trim() ?? "",
+    status_id: query.get("status") ?? "",
+    priority_key: query.get("priority") ?? "",
+    deadline_filter: query.get("deadline") ?? "",
+    production_only: query.get("state") === "production",
+  };
+}
 function Factory({
   scope,
   org,
@@ -150,50 +151,57 @@ function Factory({
   select: (id: string) => void;
 }) {
   const { signOut } = useAuth();
-  const [view, setView] = useState<View>({ page: pages[0] }),
-    [drawer, showDrawer] = useState(false);
+  const pathname = usePathname();
+  const query = useSearchParams();
+  const router = useRouter();
+  const view = factoryView(pathname);
+  const [drawer, showDrawer] = useState(false);
   const [data, setData] = useState(empty),
-    [events, setEvents] = useState<EventRow[]>([]),
     [people, setPeople] = useState<Actor[]>([]);
   const [editor, edit] = useState<Editor>(),
     [preview, show] = useState<Diagram>();
   const [error, fail] = useState(""),
-    [loading, load] = useState(true),
     [busy, lock] = useState(false),
     [queueError, setQueueError] = useState("");
-  const [search, searchFor] = useState(""),
-    [status, filter] = useState(""),
-    [priority, rank] = useState(""),
-    [deadline, date] = useState(""),
-    [inactive, include] = useState(false),
-    [limit, more] = useState(40);
-  const [actor, by] = useState(""),
-    [day, onDay] = useState("");
-  const history = useRef<
-      Array<{
-        view: View;
-        search: string;
-        status: string;
-        priority: string;
-        deadline: string;
-        inactive: boolean;
-        limit: number;
-        scroll: number;
-      }>
-    >([]),
-    seq = useRef(0),
-    syncing = useRef(false);
-  const manager = org.role !== "supervisor";
+  const search = query.get("q") ?? "";
+  const status = query.get("status") ?? "";
+  const priority = query.get("priority") ?? "";
+  const deadline = query.get("deadline") ?? "";
+  const siteState = query.get("state") ?? "active";
+  const [limit, more] = useState(40);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const seq = useRef(0);
+  const syncing = useRef(false);
+  const pageCache = useRef(new Map<string, { snapshot: Snapshot; loadedAt: number }>());
+  const loaded = useRef("");
+  const navigated = useRef(false);
+  const restoringHistory = useRef(false);
+  const manager = org.role === "admin" || org.role === "owner";
+  const blocked = !manager && adminPage(view.page);
+  const [loadedPath, setLoadedPath] = useState("");
+  function setFilters(values: Record<string, string>) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    window.history.replaceState({ factoryNavigated: window.history.state?.factoryNavigated }, "", url.pathname + url.search);
+    more(40);
+  }
+  const searchFor = (value: string) => setFilters({ q: value });
+  const filter = (value: string) => setFilters({ status: value });
+  const rank = (value: string) => setFilters({ priority: value });
+  const date = (value: string) => setFilters({ deadline: value });
   const [pending, setPending] = useState<{ name: string; request: string }[]>(
     [],
   );
   useEffect(() => {
     if (queueError) void pendingNames(scope).then(setPending);
   }, [scope, queueError]);
-  const { page, id } = view;
+  const { page, id, site: siteId } = view;
   const bin = page === "Recycle Bin";
   const [picks, setPicks] = useState<Map<string, Item> | null>(null);
-  const selecting = page === "Work Items" && manager && picks !== null;
+  const selecting = page === "Work Items" && picks !== null;
   function togglePick(i: Item) {
     setPicks((previous) => {
       const next = new Map(previous);
@@ -202,21 +210,23 @@ function Factory({
       return next;
     });
   }
-  const configPage = ["Statuses", "Factory Access", "Settings"].includes(page);
   const [changes, updateChanges] = useState<Changes>({});
   const [notice, notify] = useState("");
   const [entryNumber, advance] = useState(0);
   const dirtyAccess = Object.keys(changes).length > 0;
   useEffect(() => {
-    if (!dirtyAccess) return;
+    if (!dirtyAccess && !editor) return;
     const warn = (e: BeforeUnloadEvent) => {
+      if (!dirtyAccess && !document.querySelector("[data-factory-dirty=true]")) return;
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirtyAccess]);
+  }, [dirtyAccess, editor]);
   function canLeave() {
+    if (editor && busy) return false;
+    if (editor && document.querySelector("[data-factory-dirty=true]") && !confirm("Close the editor and leave this page?")) return false;
     if (!dirtyAccess) return true;
     if (busy || !confirm("Discard unsaved Factory access changes?"))
       return false;
@@ -238,8 +248,11 @@ function Factory({
         changes: batch,
         request: crypto.randomUUID(),
       });
+      pageCache.current.clear();
+      setPeople((rows) => rows.map((person) =>
+        person.id in changes ? { ...person, enabled: changes[person.id] } : person,
+      ));
       updateChanges({});
-      await refresh();
       notify("Factory access saved.");
     } catch (e) {
       fail(message(e));
@@ -247,77 +260,166 @@ function Factory({
       lock(false);
     }
   }
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (useCached = false) => {
     const num = ++seq.current;
-    load(true);
+    const { page, id, site } = factoryView(pathname);
+    const configPage = adminPage(page) || page === "Settings";
+    const filters = page === "Work Items" ? listFilters(site) : undefined;
+    const key = filters ? pathname + JSON.stringify(filters) : pathname;
     try {
-      if (page === "Settings" && !manager) return;
-      const result =
-        page === "Activity"
-          ? await rpc<EventRow[]>("activity", { org: org.id })
-          : await rpc<Snapshot>("read", {
-              org: org.id,
-              page: configPage ? "Settings" : page,
-              target: id,
-            });
-      if (num !== seq.current) return;
-      if (page === "Activity") setEvents((result as EventRow[]) || []);
-      else {
-        const snapshot = result as Snapshot;
-        if (page === "Item" && !snapshot.rows.length)
-          fail("This item is no longer available.");
-        if (configPage) {
-          setPeople(snapshot.rows as unknown as Actor[]);
-          snapshot.rows = [];
-        }
-        setData(snapshot);
-        if (manager && !id && !configPage && !bin)
-          try {
-            localStorage.setItem(scope + ":cache", JSON.stringify(snapshot));
-          } catch {}
+      if ((!manager && configPage) || page === "Activity" || page === "Not found") {
+        setData(empty);
+        setPeople([]);
+        return;
       }
+      const routes: Record<string,string> = {
+        Dashboard: "Dashboard Summary", Worksites: "Site Directory",
+        "Statuses/Priorities": "Configuration", "Factory Access": "Access roster", Settings: "Access roster",
+      };
+      const rpcPage = routes[page] ?? page;
+      const cached = useCached && navigator.onLine ? pageCache.current.get(key) : undefined;
+      const fresh = cached && Date.now() - cached.loadedAt < PAGE_CACHE_LIFETIME;
+      const snapshot = fresh ? cached.snapshot : filters
+        ? await rpc<Snapshot>("work_item_list", { org: org.id, ...filters })
+        : await rpc<Snapshot>("read", { org: org.id, page: rpcPage, target: id });
+      if (num !== seq.current) return;
+      if (!fresh) {
+        if (pageCache.current.size >= 12) {
+          const oldest = pageCache.current.keys().next().value;
+          if (oldest !== undefined) pageCache.current.delete(oldest);
+        }
+        pageCache.current.set(key, { snapshot, loadedAt: Date.now() });
+      }
+      if (page === "Item" && !snapshot.rows.length) fail("This item is no longer available.");
+      setPeople(rpcPage === "Access roster" ? snapshot.rows as unknown as Actor[] : []);
+      const viewData = rpcPage === "Access roster" ? { ...snapshot, rows: [] } : snapshot;
+      setData(viewData);
+      if (!fresh && manager && !id && !configPage)
+        try { localStorage.setItem(scope + ":cache:" + pathname, JSON.stringify(viewData)); } catch {}
     } catch (e) {
       if (num !== seq.current) return;
       const cache =
-        manager && !navigator.onLine && localStorage.getItem(scope + ":cache");
-      setData(
-        cache && !configPage && !["Activity", "Recycle Bin"].includes(page)
-          ? JSON.parse(cache)
-          : empty,
-      );
-      setEvents([]);
-      setPeople([]);
+        manager && !navigator.onLine && localStorage.getItem(scope + ":cache:" + pathname);
+      if (loaded.current !== pathname) {
+        setData(
+          cache && !configPage && !["Activity", "Recycle Bin"].includes(page)
+            ? JSON.parse(cache)
+            : empty,
+        );
+        setPeople([]);
+      }
       fail(
         cache
           ? "Offline · Showing last saved data. Reconnect before saving."
           : message(e),
       );
     } finally {
-      if (num === seq.current) load(false);
+      if (num === seq.current) {
+        loaded.current = pathname;
+        setLoadedPath(pathname);
+      }
     }
-  }, [org.id, page, id, manager, scope, configPage, bin]);
+  }, [org.id, manager, scope, pathname, fail]);
   useEffect(() => {
-    void refresh();
+    const timer = window.setTimeout(() => void refresh(true), 0);
+    return () => window.clearTimeout(timer);
   }, [refresh]);
-  const sync = useCallback(async () => {
-    if (!manager || syncing.current || !navigator.onLine) return;
+  const filterKey = JSON.stringify([search,status,priority,deadline,siteState]);
+  const previousFilters = useRef(filterKey);
+  const previousFilterPath = useRef(pathname);
+  useEffect(() => {
+    if (previousFilterPath.current !== pathname) {
+      previousFilterPath.current = pathname;
+      previousFilters.current = filterKey;
+      return;
+    }
+    if (previousFilters.current === filterKey) return;
+    if (page !== "Work Items") { previousFilters.current = filterKey; return; }
+    const timer = window.setTimeout(() => {
+      previousFilters.current = filterKey;
+      void refresh(true);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [filterKey,page,pathname,refresh]);
+  async function loadItems() {
+    if (!data.list_cursor || loadingMore) return;
+    setLoadingMore(true);
+    const current = seq.current;
+    const requestedUrl = window.location.href;
+    try {
+      const next = await rpc<Snapshot>("work_item_list", {
+        org: org.id, ...listFilters(siteId),
+        after_date: data.list_cursor.date, after_id: data.list_cursor.id,
+      });
+      if (seq.current === current && window.location.href === requestedUrl) {
+        setData((prior) => {
+          const known = new Set(prior.rows.map(({ id }) => id));
+          return { ...next, rows: [...prior.rows,...next.rows.filter((row) => !known.has(row.id))] };
+        });
+      }
+    } catch (e) {
+      if (seq.current === current) fail(message(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+  const syncUploads = useCallback(async (versions: Record<string, number>, updateVisible: boolean) => {
+    const originalPath = loaded.current;
+    const visibleIds = new Set(Object.keys(versions));
+    const { saved, failures } = await flush(scope, org.id, versions);
+    const currentPath = loaded.current;
+    const current = factoryView(currentPath);
+    // Other route snapshots, such as dashboard and worksite totals, remain valid.
+    if (saved.size) {
+      for (const [key, entry] of pageCache.current) {
+        if (entry.snapshot.rows.some((row) => saved.has(row.id))) pageCache.current.delete(key);
+      }
+    }
+    if (updateVisible && currentPath === window.location.pathname) {
+      // Read each changed, visible item once after all its uploads finish.
+      const affected = [...saved.keys()].filter((id) =>
+        current.page === "Item" ? id === current.id
+          : current.page === "Work Items" && currentPath === originalPath && visibleIds.has(id),
+      );
+      const updated = new Map<string, Item>();
+      await Promise.all(affected.map(async (id) => {
+        try {
+          const { rows } = await rpc<Snapshot>("read", { org: org.id, page: "Item", target: id });
+          if (rows[0]) updated.set(id, rows[0]);
+        } catch {
+          if (currentPath === window.location.pathname) fail("Diagram saved. Refresh the item to see it.");
+        }
+      }));
+      if (updated.size && currentPath === loaded.current && currentPath === window.location.pathname) {
+        setData((prior) => ({
+          ...prior,
+          rows: prior.rows.map((row) => {
+            const next = updated.get(row.id);
+            return next && next.version >= row.version ? next : row;
+          }),
+        }));
+      }
+    }
+    setQueueError(failures.join(" / "));
+  }, [org.id, scope, fail]);
+  const sync = useCallback(async (updateVisible = true) => {
+    if (syncing.current || !navigator.onLine) return;
     syncing.current = true;
     try {
       const versions = Object.fromEntries(
         data.rows.map((i) => [i.id, i.version]),
       );
-      if (await flush(scope, org.id, versions)) await refresh();
-      setQueueError("");
+      await syncUploads(versions, updateVisible);
     } catch (e) {
       setQueueError(message(e));
     } finally {
       syncing.current = false;
     }
-  }, [manager, scope, org.id, data.rows, refresh]);
+  }, [data.rows, syncUploads]);
   useEffect(() => {
     const online = () => {
       fail("");
-      void refresh().then(sync);
+      void sync(false).then(() => refresh());
     };
     const offline = () => {
       show(undefined);
@@ -332,72 +434,58 @@ function Factory({
   }, [refresh, sync]);
   const started = useRef(false);
   useEffect(() => {
-    if (manager && !started.current && data.manager) {
+    if (!blocked && !started.current && loadedPath === pathname) {
       started.current = true;
       void sync();
     }
-  }, [manager, data.manager, sync]);
-  function go(next: View, back = false) {
-    if (!canLeave()) return false;
-    setPicks(null);
-    notify("");
-    if (!back)
-      history.current.push({
-        view,
-        search,
-        status,
-        priority,
-        deadline,
-        inactive,
-        limit,
-        scroll: window.scrollY,
-      });
-    setView(next);
-    showDrawer(false);
-    edit(undefined);
-    show(undefined);
-    fail("");
-    searchFor("");
-    filter("");
-    rank("");
-    date("");
-    include(false);
-    more(40);
-    load(true);
-    if (next.page === page && next.id === id) void refresh();
-    window.scrollTo(0, 0);
+  }, [blocked, loadedPath, pathname, sync]);
+  function resetNavigation() {
+    setPicks(null); notify(""); showDrawer(false); edit(undefined); show(undefined); fail(""); more(40);
+  }
+  function navigate(event?: { preventDefault: () => void }) {
+    if (!canLeave()) { event?.preventDefault(); return false; }
+    navigated.current = true;
+    resetNavigation();
     return true;
   }
+  function go(next: View, filters?: Record<string, string>, committed = false) {
+    if (!committed && !navigate()) return false;
+    navigated.current = true;
+    if (committed) resetNavigation();
+    router.push(factoryHref(next, org.id, filters));
+    return true;
+  }
+  useEffect(() => {
+    if (navigated.current) window.history.replaceState({ ...window.history.state, factoryNavigated: true }, "");
+  }, [pathname]);
+  useEffect(() => {
+    const onPop = () => {
+      if (restoringHistory.current) { restoringHistory.current = false; return; }
+      if (!canLeave() && window.history.state?.factoryNavigated) {
+        restoringHistory.current = true;
+        window.history.forward();
+        return;
+      }
+      resetNavigation();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  });
   function back() {
     if (preview) show(undefined);
     else if (editor || document.querySelector("dialog[open]"))
-      document
-        .querySelector("dialog")
-        ?.dispatchEvent(new Event("cancel", { cancelable: true }));
+      document.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
     else if (document.querySelector('[role="dialog"]'))
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     else if (drawer) showDrawer(false);
     else if (selecting) setPicks(null);
-    else if (history.current.length) {
-      const last = history.current.at(-1)!;
-      if (!go(last.view, true)) return;
-      history.current.pop();
-      searchFor(last.search);
-      filter(last.status);
-      rank(last.priority);
-      date(last.deadline);
-      include(last.inactive);
-      more(last.limit);
-      scrollTarget.current = last.scroll;
-    } else if (Capacitor.isNativePlatform()) void App.exitApp();
+    else if (!canLeave()) return;
+    else if (window.history.state?.factoryNavigated && window.history.length > 1) router.back();
+    else if (page === "Item") go({ page: "Work Items" });
+    else if (view.site) go({ page: "Worksites" });
+    else if (page !== "Dashboard") go({ page: "Dashboard" });
+    else if (Capacitor.isNativePlatform()) void App.exitApp();
   }
-  const scrollTarget = useRef(0);
-  useEffect(() => {
-    if (!loading && scrollTarget.current) {
-      window.scrollTo(0, scrollTarget.current);
-      scrollTarget.current = 0;
-    }
-  }, [loading]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.querySelector("dialog[open]"))
@@ -425,7 +513,7 @@ function Factory({
     files: File[] = [],
     again = false,
   ) {
-    if (busy) return;
+    if (busy) return false;
     lock(true);
     fail("");
     let committed = false;
@@ -447,24 +535,58 @@ function Factory({
         if (error || !created?.membership_id)
           throw Error(error?.message || "Account creation failed");
         committed = true;
+        pageCache.current.clear();
         edit(undefined);
         notify(
           "Supervisor created. Enable access below and save changes when ready.",
         );
         await refresh();
-        return;
+        return true;
       }
       const payload = JSON.stringify([op, d]);
       if (retry.current?.payload !== payload)
         retry.current = { payload, request: crypto.randomUUID() };
-      const result =
-        op === "attach"
-          ? { id: String(d.id), version: Number(d.version) }
-          : await write(org.id, op, d, retry.current.request);
+      let result: { id: string; version: number };
+      if (op === "attach") result = { id: String(d.id), version: Number(d.version) };
+      else try {
+        result = await write(org.id, op, d, retry.current.request);
+      } catch (e) {
+        const failure = message(e);
+        if (!failure.startsWith("Reopen worksites|")) throw e;
+        const [, affected, ...names] = failure.split("|");
+        if (!confirm("Saving this change will reopen these completed worksites: " + names.join("|") + ". Continue?")) return false;
+        result = await write(org.id, op, { ...d, confirm_reopen: affected });
+      }
       retry.current = undefined;
       committed = true;
+      if (!["attach", "caption", "remove"].includes(op)) pageCache.current.clear();
       if (draft) localStorage.removeItem(String(draft));
       if (!again) edit(undefined);
+      if (op === "caption" || op === "remove") {
+        const patchDiagram = (prior: Snapshot): Snapshot => ({
+          ...prior,
+          rows: prior.rows.map((item) => {
+            if (item.id !== result.id || item.version > result.version) return item;
+            const files = item.files ?? [];
+            return {
+              ...item,
+              version: result.version,
+              files: op === "remove"
+                ? files.filter((file) => file.id !== d.attachment)
+                : files.map((file) => file.id === d.attachment ? { ...file, caption: String(d.caption ?? "") } : file),
+            };
+          }),
+        });
+        setData(patchDiagram);
+        for (const [key, entry] of pageCache.current) {
+          const cachedItem = entry.snapshot.rows.find((row) => row.id === result.id);
+          if (cachedItem?.version === d.version)
+            pageCache.current.set(key, { ...entry, snapshot: patchDiagram(entry.snapshot) });
+          else if (cachedItem) pageCache.current.delete(key);
+        }
+        notify(op === "remove" ? "Diagram removed." : "Caption saved.");
+        return true;
+      }
       if (files.length) {
         await enqueue(
           scope,
@@ -474,16 +596,19 @@ function Factory({
           d.caption as string | undefined,
         );
         try {
-          await flush(scope, org.id, {
+          await syncUploads({
             ...Object.fromEntries(data.rows.map((i) => [i.id, i.version])),
             [result.id]: result.version,
-          });
-          setQueueError("");
+          }, op === "attach");
         } catch (e) {
           setQueueError(message(e));
         }
       }
-      if ((op === "site" && !d.id) || op === "create" || op === "duplicate") {
+      if (op === "attach") {
+        return true;
+      } else if (op === "site" && !d.id && !again) {
+        go({ page: "Work Items", site: result.id }, undefined, true);
+      } else if ((op === "site" && !d.id) || op === "create") {
         await refresh();
         notify(String(d.name) + " saved.");
         if (again) {
@@ -498,9 +623,7 @@ function Factory({
         page === "Work Items" &&
         ["edit", "progress", "move", "trash"].includes(op)
       ) {
-        const scroll = window.scrollY;
         await refresh();
-        scrollTarget.current = scroll;
         notify(
           op === "trash"
             ? "Item moved to the recycle bin."
@@ -515,11 +638,13 @@ function Factory({
         op === "move" ||
         (op === "site" && !d.active)
       )
-        go({ page: "Worksites" });
+        go({ page: "Worksites" }, undefined, true);
       else await refresh();
+      return true;
     } catch (e) {
       if (committed) await refresh();
       fail((committed ? "Saved. Check pending changes. " : "") + message(e));
+      return false;
     } finally {
       lock(false);
     }
@@ -540,61 +665,72 @@ function Factory({
     )
       void save(op, { id: i.id, version: i.version, attachment: file?.id });
   }
-  const siteFor = (i: Item) => data.sites.find((w) => w.id === i.worksite_id)!;
+  const siteById = new Map(data.sites.map((site) => [site.id, site]));
+  const siteFor = (i: Item) => siteById.get(i.worksite_id)!;
   const selected = data.sites.find((w) => w.id === view.site);
-  const active = data.rows.filter((i) => siteFor(i)?.is_active);
+
   const statuses = data.statuses;
   const finished = (i: Item) =>
     statuses.reduce(
       (sum, s) => sum + (s.finished ? i.balances[s.id] || 0 : 0),
       0,
     );
-  const total = (items: Item[], fn: (i: Item) => number) =>
-    items.reduce((a, i) => a + fn(i), 0);
-  const quantity = (i: Item) => i.quantity;
-  const units = total(active, quantity),
-    done = total(active, finished);
   const item = data.rows.find((i) => i.id === id);
   const match = (...strings: string[]) =>
     strings.join(" ").toLowerCase().includes(search.trim().toLowerCase());
-  const sites = data.sites
-    .filter((w) =>
-      inactive
-        ? !w.is_active
-        : search.trim()
-          ? match(w.name, w.code)
-          : w.is_active && active.some((i) => i.worksite_id === w.id),
-    )
-    .filter((w) => match(w.name, w.code));
-  const results = data.rows.filter((i) => {
+  const sites = data.sites.filter((w) => match(w.name,w.code) &&
+    (page === "Dashboard" ? w.is_active && (w.completed_at || data.summary?.[w.id]?.items)
+      : siteState === "all" || (siteState === "inactive" ? !w.is_active
+        : siteState === "completed" ? !!w.completed_at : canWorkAt(w))));
+  const results = page === "Work Items" && data.list_total !== undefined ? data.rows : data.rows.filter((i) => {
     const w = siteFor(i);
-    return (
-      w &&
-      (!view.site || view.site === w.id) &&
+    return w && (!view.site || view.site === w.id) &&
+      (siteState !== "production" || canWorkAt(w)) &&
       (view.site || bin || w.is_active || search.trim()) &&
       match(i.name, w.name, w.code) &&
       (!status || i.balances[status]) &&
-      (!priority || priority === i.priority) &&
-      (!deadline || deadline === due(i, w, finished(i)))
-    );
+      (!priority || priority === i.priority_id) &&
+      (!deadline || deadline === due(i, w, finished(i)));
   });
-  const visible = results.slice(0, limit);
-  const selectable = visible.filter((i) => siteFor(i).is_active);
-  const progress = (items: Item[]) => {
-    const n = total(items, quantity),
-      ready = total(items, finished);
+  const visible = page === "Work Items" && data.list_total !== undefined ? results : results.slice(0, limit);
+  const selectable = visible.filter((i) => canWorkAt(siteFor(i)));
+  const blank: Production = { items: 0, units: 0, balances: {} };
+  const liveSites = sites.filter((w) => canWorkAt(w));
+  const dashboard = liveSites.reduce<Production>((acc, w) => {
+    const summary = data.summary?.[w.id];
+    if (!summary) return acc;
+    acc.items += summary.items;
+    acc.units += summary.units;
+    for (const [stage, units] of Object.entries(summary.balances))
+      acc.balances[stage] = (acc.balances[stage] ?? 0) + units;
+    return acc;
+  }, { ...blank, balances: {} });
+  function progress(summary: Production, site?: string) {
+    const stages = statuses.filter((s) => summary.balances[s.id] > 0);
+    const finishedUnits = stages.reduce((sum, s) => sum + (s.finished ? summary.balances[s.id] : 0), 0);
+    const retired = summary.units - stages.reduce((sum, s) => sum + summary.balances[s.id], 0);
     return (
-      <div className="meter">
-        <progress value={ready} max={n || 1} />
-        <small>
-          {ready} / {n} finished
-        </small>
+      <div className="production-meter">
+        <div className="status-track" aria-hidden="true">
+          {stages.map((s) => <span key={s.id} style={{ flexGrow: summary.balances[s.id], backgroundColor: s.colour }} />)}
+          {retired > 0 && <span style={{ flexGrow: retired, backgroundColor: "var(--muted)" }} />}
+        </div>
+        <small>{finishedUnits} / {summary.units} units finished{summary.units ? " · " + Math.round(finishedUnits * 100 / summary.units) + "%" : ""}</small>
+        <div className="stage-legend">
+          {stages.map((s) => <Link key={s.id} href={factoryHref({ page: "Work Items", site },org.id,
+            site ? { status: s.id } : { status: s.id, state: "production" })}
+            onNavigate={navigate}><i style={{ background: s.colour }} />{s.name} <strong>{summary.balances[s.id]}</strong>
+          </Link>)}
+          {retired > 0 && <span>Retired stages {retired}</span>}
+        </div>
       </div>
     );
-  };
+  }
   function card(i: Item) {
     const w = siteFor(i),
       flag = due(i, w, finished(i));
+    const itemPriority = data.priorities.find((entry) => entry.id === i.priority_id);
+    const priorityLabel = itemPriority && !itemPriority.is_default ? itemPriority.name : "";
     const segments = statuses
       .map((s) => ({
         name: s.name,
@@ -618,11 +754,12 @@ function Factory({
       >
         <ItemRow
           item={i}
-          editable={manager && !bin && w.is_active}
+          editable={!bin && canWorkAt(w)}
           disabled={bin || busy}
           checked={selecting ? picks.has(i.id) : undefined}
           onSelect={() => togglePick(i)}
-          open={() => go({ page: "Item", id: i.id })}
+          href={factoryHref({ page: "Item", id: i.id }, org.id)}
+          onNavigate={navigate}
           onEdit={() => edit({ op: "edit", item: i })}
           onProgress={() => {
             notify("");
@@ -650,9 +787,9 @@ function Factory({
             <small>
               {w.name} {!w.is_active && " · Inactive"}
             </small>
-            {(flag || i.priority !== "Normal") && (
+            {(flag || priorityLabel) && (
               <em>
-                {i.priority !== "Normal" ? i.priority + " " : ""}
+                {priorityLabel && <><i style={{ background: itemPriority?.colour }} />{priorityLabel}{" "}</>}
                 {flag} {flag && i.target_date}
               </em>
             )}
@@ -663,7 +800,7 @@ function Factory({
         </ItemRow>
         {bin && w.is_active && (
           <div className="bar">
-            <button disabled={busy} onClick={() => action("restore", i)}>
+            <button disabled={busy || !canWorkAt(w)} onClick={() => action("restore", i)}>
               Restore
             </button>
             <button disabled={busy} onClick={() => action("archive", i)}>
@@ -674,24 +811,16 @@ function Factory({
       </article>
     );
   }
-  function siteCards() {
-    return sites.map((w) => {
-      const rows = data.rows.filter((i) => i.worksite_id === w.id);
-      return (
-        <button
-          className="panel row"
-          key={w.id}
-          onClick={() => go({ page: "Work Items", site: w.id })}
-        >
-          <div>
-            <strong>{w.name}</strong>
-            <small>
-              {w.code} · {rows.length} items {!w.is_active && " · Inactive"}
-            </small>
-          </div>
-          {progress(rows)}
-        </button>
-      );
+  function siteCards(rows = sites) {
+    return rows.map((w) => {
+      const summary = data.summary?.[w.id] ?? blank;
+      return <article className="panel site-card" key={w.id}>
+        <Link className="site-card-title" href={factoryHref({ page: "Work Items", site: w.id },org.id)} onNavigate={navigate}>
+          <strong>{w.name}</strong>
+          <small>{w.code} · {summary.items} {summary.items === 1 ? "item" : "items"}{w.completed_at ? " · Complete" : !w.is_active ? " · Inactive" : ""}</small>
+        </Link>
+        {progress(summary,w.id)}
+      </article>;
     });
   }
   const nav = (
@@ -719,17 +848,10 @@ function Factory({
           {org.name} · {org.role}
         </small>
       )}
-      {pages
-        .filter((p, i) => manager || i < 3 || p === "Settings")
-        .map((p) => (
-          <button
-            key={p}
-            aria-current={page === p ? "page" : undefined}
-            onClick={() => go({ page: p })}
-          >
-            {p}
-          </button>
-        ))}
+      {factoryPages.filter((p) => manager || !adminPage(p)).map((p) => (
+        <Link key={p} aria-current={page === p || (page === "Item" && p === "Work Items") ? "page" : undefined}
+          href={factoryHref({ page: p }, org.id)} onNavigate={navigate}>{p}</Link>
+      ))}
       <button
         onClick={async () => {
           if (!canLeave()) return;
@@ -771,10 +893,10 @@ function Factory({
             >
               ☰
             </button>
-            {history.current.length > 0 && (
+            {page !== "Dashboard" && (
               <button onClick={back}>‹ Back</button>
             )}
-            {page !== "Settings" && <h1>{selected?.name || page}</h1>}
+            {page !== "Settings" && <h1>{selected?.name || (page === "Item" && item ? item.name : page)}</h1>}
           </div>
           <ThemeToggle />
         </header>
@@ -798,7 +920,7 @@ function Factory({
         )}
         {queueError && (
           <p role="alert">
-            Diagram pending · {queueError} <button onClick={sync}>Retry</button>
+            Diagram pending · {queueError} <button onClick={() => void sync()}>Retry</button>
             {pending.map((job) => (
               <button
                 key={job.request}
@@ -815,113 +937,34 @@ function Factory({
             ))}
           </p>
         )}
-        {loading ? (
+        {blocked ? <p role="alert">You do not have access to this page.</p> : page === "Not found" ? <p>Page not found.</p> : loadedPath !== pathname ? (
           <p>Loading…</p>
         ) : (
           <>
             {page === "Dashboard" && (
               <>
                 <div className="metrics">
-                  {[
-                    [
-                      "Worksites",
-                      new Set(active.map((i) => i.worksite_id)).size,
-                    ],
-                    ["Work items", active.length],
-                    ["Units", units],
-                    [
-                      "Finished",
-                      units ? Math.round((100 * done) / units) + "%" : "—",
-                    ],
-                  ].map(([label, n]) => (
-                    <div className="panel" key={label}>
-                      <small>{label}</small>
-                      <b>{n}</b>
-                    </div>
-                  ))}
+                  <div className="panel"><small>Active worksites</small><b>{liveSites.length}</b></div>
+                  <div className="panel"><small>Work items</small><b>{dashboard.items}</b></div>
+                  <div className="panel"><small>Units at active sites</small><b>{dashboard.units}</b></div>
+                  <div className="panel"><small>Completed worksites</small><b>{sites.length - liveSites.length}</b></div>
                 </div>
                 <section className="panel">
-                  <header>
-                    <h2>Production</h2>
-                    {manager && (
-                      <details className="menu">
-                        <summary>+ Add</summary>
-                        <div>
-                          <button onClick={() => edit({ op: "create" })}>
-                            Work item
-                          </button>
-                          <button onClick={() => edit({ op: "site" })}>
-                            Worksite
-                          </button>
-                        </div>
-                      </details>
-                    )}
-                  </header>
-                  {statuses.map((s) => (
-                    <button
-                      key={s.id}
-                      className="row"
-                      onClick={() => {
-                        go({ page: "Work Items" });
-                        filter(s.id);
-                      }}
-                    >
-                      <span>
-                        <i style={{ background: s.colour }} />
-                        {s.name}
-                      </span>
-                      <strong>
-                        {total(active, (i) => i.balances[s.id] || 0)}
-                      </strong>
-                    </button>
-                  ))}
-                  <div className="bar">
-                    {["Overdue", "Upcoming"].map((label) => {
-                      const n = active.filter(
-                        (i) => due(i, siteFor(i), finished(i)) === label,
-                      ).length;
-                      return n > 0 ? (
-                        <button
-                          key={label}
-                          onClick={() => {
-                            go({ page: "Work Items" });
-                            date(label);
-                          }}
-                        >
-                          {n} {label}
-                        </button>
-                      ) : null;
-                    })}
-                  </div>
+                  <header><h2>Production by stage</h2><div className="bar">
+                    <button onClick={() => edit({ op: "create" })} disabled={!data.sites.some(canWorkAt)}>+ Work item</button>
+                    <button onClick={() => edit({ op: "site" })}>+ Worksite</button>
+                  </div></header>
+                  {progress(dashboard)}
                 </section>
-                <header>
-                  <h2>Worksites</h2>
-                  <button onClick={() => go({ page: "Worksites" })}>
-                    Find worksite
-                  </button>
-                </header>
-                {siteCards()}
-                {!sites.length && (
-                  <p>Search Worksites to add the first item.</p>
-                )}
-                {manager && !!data.recent?.length && (
-                  <section className="panel">
-                    <h2>Recent activity</h2>
-                    {data.recent.map((e, i) => (
-                      <p key={i}>
-                        {e.actor || "System"} · {describe(e).title}{" "}
-                        <small>
-                          {new Date(e.occurred_at).toLocaleString()}
-                        </small>
-                      </p>
-                    ))}
-                  </section>
-                )}
+                <h2>Active worksites</h2>
+                {siteCards(liveSites)}
+                {!liveSites.length && <p>No active worksites with work items.</p>}
+                {sites.some((w) => w.completed_at) && <><h2>Completed worksites</h2>{siteCards(sites.filter((w) => w.completed_at))}</>}
               </>
             )}
 
             {!selecting &&
-              ["Worksites", "Work Items", "Recycle Bin", "Activity"].includes(
+              ["Worksites", "Work Items", "Recycle Bin"].includes(
                 page,
               ) && (
                 <div className="bar">
@@ -931,14 +974,12 @@ function Factory({
                     placeholder={
                       page === "Worksites"
                         ? "Search all worksites by name or code"
-                        : page === "Activity"
-                          ? "Search by person, activity or date…"
-                          : "Search " + page.toLowerCase()
+                        : "Search " + page.toLowerCase()
                     }
                     value={search}
                     onChange={(e) => searchFor(e.target.value)}
                   />
-                  {manager && page === "Worksites" && (
+                  {page === "Worksites" && (
                     <button
                       className="primary"
                       onClick={() => edit({ op: "site" })}
@@ -946,7 +987,7 @@ function Factory({
                       + Worksite
                     </button>
                   )}
-                  {manager && bin && active.length > 0 && (
+                  {manager && bin && data.rows.some((i) => siteFor(i)?.is_active) && (
                     <button
                       disabled={busy}
                       onClick={() => {
@@ -967,9 +1008,8 @@ function Factory({
                       Clear matching items
                     </button>
                   )}
-                  {manager &&
-                    page === "Work Items" &&
-                    (!selected || selected.is_active) && (
+                  {page === "Work Items" &&
+                    (selected ? canWorkAt(selected) : data.sites.some(canWorkAt)) && (
                       <button
                         className="primary"
                         onClick={() => edit({ op: "create", site: selected })}
@@ -981,21 +1021,14 @@ function Factory({
               )}
             {page === "Worksites" && (
               <>
-                {manager && (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={inactive}
-                      onChange={(e) => include(e.target.checked)}
-                    />{" "}
-                    Inactive only
-                  </label>
-                )}
+                <SelectField label="Worksite state" value={siteState} onChange={(e) => setFilters({ state: e.target.value === "active" ? "" : e.target.value })}>
+                  <option value="active">Active</option><option value="completed">Completed</option>
+                  <option value="inactive">Inactive</option><option value="all">All worksites</option>
+                </SelectField>
                 {siteCards()}
                 {!sites.length && (
                   <p>
-                    No matching sites. Search by name or code to include empty
-                    sites.
+                    No matching worksites.
                   </p>
                 )}
               </>
@@ -1006,25 +1039,23 @@ function Factory({
                   <section className="panel">
                     <div className="bar">
                       {selected.code} · {selected.address || selected.timezone}
-                      {manager &&
-                        (selected.is_active ? (
-                          <button
-                            onClick={() => edit({ op: "site", site: selected })}
-                          >
-                            Edit worksite
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => {
-                              if (
-                                confirm("Reactivate in Factory and Attendance?")
-                              )
-                                void save("reactivate", { id: selected.id });
-                            }}
-                          >
-                            Reactivate
-                          </button>
-                        ))}
+                      {canWorkAt(selected) && <div className="bar">
+                        <button onClick={() => edit({ op: "site", site: selected })}>Edit worksite</button>
+                        <button disabled={busy || !selected.ready} onClick={() => {
+                          if (confirm("Mark this worksite complete? Reopen it to resume work."))
+                            void save("complete", { id: selected.id, updated_at: selected.updated_at });
+                        }}>Mark complete</button>
+                      </div>}
+                      {selected.completed_at && <div className="bar">
+                        <strong>Complete</strong>
+                        <button disabled={busy} onClick={() => {
+                          if (confirm("Reopen this worksite?"))
+                            void save("reopen", { id: selected.id, updated_at: selected.updated_at });
+                        }}>Reopen worksite</button>
+                      </div>}
+                      {!selected.is_active && <button disabled={busy} onClick={() => {
+                        if (confirm("Reactivate this Factory worksite?")) void save("reactivate", { id: selected.id });
+                      }}>Reactivate</button>}
                     </div>
                   </section>
                 )}
@@ -1054,9 +1085,7 @@ function Factory({
                         onChange={(e) => rank(e.target.value)}
                       >
                         <option value="">All priorities</option>
-                        <option value="Normal">Normal</option>
-                        <option value="High">High</option>
-                        <option value="Urgent">Urgent</option>
+                        {data.priorities.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </SelectField>
                       <SelectField
                         label="Deadline"
@@ -1069,10 +1098,7 @@ function Factory({
                       </SelectField>
                       <button
                         onClick={() => {
-                          rank("");
-                          date("");
-                          filter("");
-                          searchFor("");
+                          setFilters({ priority: "", deadline: "", status: "", q: "" });
                         }}
                       >
                         Clear
@@ -1091,6 +1117,7 @@ function Factory({
                     }
                     finish={() => setPicks(null)}
                     refresh={async (text) => {
+                      pageCache.current.clear();
                       setPicks(null);
                       fail("");
                       notify(text);
@@ -1100,7 +1127,7 @@ function Factory({
                 )}
                 <header>
                   <small>
-                    {results.length} items · {total(results, quantity)} units{" "}
+                    {data.list_total ?? results.length} items · {data.list_units ?? results.reduce((sum, row) => sum + row.quantity, 0)} units{" "}
                     {status &&
                       " · " + statuses.find((s) => s.id === status)?.name}{" "}
                     {deadline}
@@ -1122,7 +1149,10 @@ function Factory({
                     })
                   : visible.map(card)}
                 {!visible.length && <p>No work items here yet.</p>}
-                {results.length > limit && (
+                {page === "Work Items" && data.list_cursor && (
+                  <button disabled={loadingMore} onClick={loadItems}>{loadingMore ? "Loading…" : "Show more"}</button>
+                )}
+                {data.list_total === undefined && results.length > limit && (
                   <button onClick={() => more(limit + 40)}>Show more</button>
                 )}
               </>
@@ -1137,15 +1167,20 @@ function Factory({
                         {item.name} × {item.quantity}
                       </h2>
                     </div>
-                    {manager && siteFor(item).is_active && (
-                      <EditItemButton
-                        item={item}
-                        onEdit={() => edit({ op: "edit", item })}
-                        disabled={busy}
-                      />
-                    )}
+                    {canWorkAt(siteFor(item)) && <div className="bar">
+                      <EditItemButton item={item} onEdit={() => edit({ op: "edit", item })} disabled={busy} />
+                      <details className="menu">
+                        <summary aria-label="Work item actions">•••</summary>
+                        <div>
+                          <button disabled={busy || !data.sites.some((w) => w.id !== item.worksite_id && canWorkAt(w))}
+                            onClick={() => edit({ op: "move", item })}>Move to worksite</button>
+                          <button disabled={busy} onClick={() => action("trash", item)}>Move to Recycle Bin</button>
+                        </div>
+                      </details>
+                    </div>}
                   </header>
                   <p>
+                    <i style={{ backgroundColor: data.priorities.find((p) => p.id === item.priority_id)?.colour }} />
                     {item.priority} priority{" "}
                     {item.target_date && " · Due " + item.target_date}
                   </p>
@@ -1161,16 +1196,11 @@ function Factory({
                       {item.notes}
                     </p>
                   )}
-                  {manager && siteFor(item).is_active && (
-                    <button onClick={() => edit({ op: "duplicate", item })}>
-                      Duplicate item
-                    </button>
-                  )}
                 </section>
                 <section className="panel">
                   <header>
                     <h2>Progress</h2>
-                    {manager && siteFor(item).is_active && (
+                    {canWorkAt(siteFor(item)) && (
                       <button
                         className="primary"
                         onClick={() => edit({ op: "progress", item })}
@@ -1179,7 +1209,10 @@ function Factory({
                       </button>
                     )}
                   </header>
-                  {Object.entries(item.balances).map(([key, n]) => {
+                  {[...Object.entries(item.balances)].sort(([a], [b]) =>
+                    (statuses.find((s) => s.id === a)?.position ?? Infinity) -
+                    (statuses.find((s) => s.id === b)?.position ?? Infinity)
+                  ).map(([key, n]) => {
                     const s = statuses.find((s) => s.id === key);
                     return (
                       <div key={key} className="row">
@@ -1192,24 +1225,24 @@ function Factory({
                     );
                   })}
                 </section>
+                <ItemHistory key={item.id} org={org.id} id={item.id} balances={item.balances} />
                 <section className="panel">
                   <header>
                     <h2>Diagrams · {item.files?.length || 0}</h2>
-                    {manager &&
-                      siteFor(item).is_active &&
+                    {canWorkAt(siteFor(item)) &&
                       (item.files?.length || 0) < 20 && (
                         <button onClick={() => edit({ op: "attach", item })}>
                           + Add
                         </button>
                       )}
                   </header>
-                  {item.files?.map((file) => (
-                    <div className="row" key={file.id}>
+                  <div className="diagram-gallery">{item.files?.map((file) => (
+                    <div className="diagram-card" key={file.id}>
                       <button onClick={() => show(file)}>
                         <Thumbnail org={org.id} file={file} />
                         {file.caption || file.name} ↗
                       </button>
-                      {manager && siteFor(item).is_active && (
+                      {canWorkAt(siteFor(item)) && (
                         <details className="menu">
                           <summary>•••</summary>
                           <div>
@@ -1234,45 +1267,22 @@ function Factory({
                         </details>
                       )}
                     </div>
-                  ))}
+                  ))}</div>
                 </section>
               </>
             )}
-            {page === "Statuses" && manager && (
+            {page === "Statuses/Priorities" && manager && (
               <>
-                <section className="panel">
-                  <header>
-                    <h2>Manage statuses</h2>
-                    <button onClick={() => edit({ op: "status" })}>
-                      + Status
-                    </button>
-                  </header>
-                  {statuses.map((s) => (
-                    <div className="row" key={s.id}>
-                      <span>
-                        <i style={{ background: s.colour }} />
-                        {s.name}
-                        <small>
-                          {s.is_default && "Default "}
-                          {s.finished && "Finished"}
-                        </small>
-                      </span>
-                      <div className="bar">
-                        <button
-                          onClick={() => edit({ op: "status", status: s })}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          disabled={statuses.length < 2}
-                          onClick={() => edit({ op: "retire", status: s })}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </section>
+                <SortableConfiguration title="Statuses" singular="Status" entries={statuses} busy={busy}
+                  add={() => edit({ op: "status" })}
+                  edit={(entry) => edit({ op: "status", status: entry as Status })}
+                  retire={(entry) => edit({ op: "retire", status: entry as Status })}
+                  save={async (expected, order) => !!await save("order_statuses", { expected, order })} />
+                <SortableConfiguration title="Priorities" singular="Priority" entries={data.priorities} busy={busy}
+                  add={() => edit({ op: "priority" })}
+                  edit={(entry) => edit({ op: "priority", priority: entry as Priority })}
+                  retire={(entry) => edit({ op: "retire_priority", priority: entry as Priority })}
+                  save={async (expected, order) => !!await save("order_priorities", { expected, order })} />
               </>
             )}
             {page === "Factory Access" && manager && (
@@ -1293,56 +1303,11 @@ function Factory({
                 <SettingsPage org={org} people={people} />
               </div>
             )}
-            {page === "Activity" && manager && (
-              <>
-                <div className="bar">
-                  <input
-                    placeholder="Filter by person"
-                    value={actor}
-                    onChange={(e) => by(e.target.value)}
-                  />
-                  <input
-                    type="date"
-                    value={day}
-                    onChange={(e) => onDay(e.target.value)}
-                  />
-                </div>
-                <Activity
-                  query={search}
-                  events={events.filter(
-                    (e) =>
-                      (e.actor || "System")
-                        .toLowerCase()
-                        .includes(actor.toLowerCase()) &&
-                      (!day ||
-                        new Date(e.occurred_at).toLocaleDateString("sv-SE") ===
-                          day),
-                  )}
-                />
-                {events.length >= 100 && (
-                  <button
-                    onClick={async () => {
-                      try {
-                        const older = await rpc<EventRow[]>("activity", {
-                          org: org.id,
-                          cursor_id: events.at(-1)?.id,
-                        });
-                        if (older?.length) setEvents([...events, ...older]);
-                        else notify("No earlier events.");
-                      } catch (e) {
-                        fail(message(e));
-                      }
-                    }}
-                  >
-                    Load earlier events
-                  </button>
-                )}
-              </>
-            )}
+            {page === "Activity" && manager && <ActivityFeed org={org.id} />}
           </>
         )}
       </main>
-      {editor && manager && (
+      {editor && !blocked && (
         <EditorForm
           key={entryNumber}
           notice={notice}
@@ -1360,7 +1325,7 @@ function Factory({
         />
       )}
       {preview && (
-        <Viewer org={org.id} file={preview} close={() => show(undefined)} />
+        <Viewer org={org.id} file={preview} files={item?.files ?? [preview]} select={show} close={() => show(undefined)} />
       )}
     </div>
   );

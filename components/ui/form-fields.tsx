@@ -254,6 +254,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
     const [open, setOpen] = useState(false);
 
     const searchRef = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLUListElement>(null);
     const [active, setActive] = useState(-1);
     const selectedOption = choiceOptions.find((o) => o.value === selectedValue);
     const displayValue = open
@@ -273,12 +274,68 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
         required && !selectedOption ? "Choose an option from the list." : "",
       );
     }, [required, selectedOption]);
-    useEffect(() => {
-      if (open && active >= 0)
-        document
-          .getElementById(listId + "-" + active)
-          ?.scrollIntoView({ block: "nearest" });
+    useLayoutEffect(() => {
+      const list = listRef.current;
+      const option = open && active >= 0 ? list?.children[active] : undefined;
+      if (!list || !option) return;
+      const bounds = list.getBoundingClientRect();
+      const row = option.getBoundingClientRect();
+      if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+      else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
     }, [open, active, listId]);
+
+    useLayoutEffect(() => {
+      const anchor = searchRef.current;
+      const list = listRef.current;
+      if (!open || !anchor || !list) return;
+      const viewport = window.visualViewport;
+      const scrollContainer = anchor.closest("dialog, aside");
+      const gap = 4;
+      const edge = 8;
+
+      function positionList() {
+        if (!anchor || !list) return;
+        const field = anchor.getBoundingClientRect();
+        const container = scrollContainer?.getBoundingClientRect();
+        const top = viewport?.offsetTop ?? 0;
+        const left = viewport?.offsetLeft ?? 0;
+        const bottom = top + (viewport?.height ?? window.innerHeight);
+        const right = left + (viewport?.width ?? window.innerWidth);
+        const visibleTop = Math.max(top, container?.top ?? top);
+        const visibleBottom = Math.min(bottom, container?.bottom ?? bottom);
+        const below = bottom - field.bottom - gap - edge;
+        const above = field.top - top - gap - edge;
+        if (field.bottom <= visibleTop || field.top >= visibleBottom || Math.max(above, below) <= 0) {
+          list.style.visibility = "hidden";
+          return;
+        }
+
+        const desiredHeight = Math.min(224, list.scrollHeight + list.offsetHeight - list.clientHeight);
+        const opensAbove = below < desiredHeight && above > below;
+        const width = Math.min(field.width, right - left - 2 * edge);
+        list.style.width = `${width}px`;
+        list.style.left = `${Math.max(left + edge, Math.min(field.left, right - edge - width))}px`;
+        list.style.maxHeight = `min(14rem, 40dvh, ${opensAbove ? above : below}px)`;
+        list.style.top = `${opensAbove ? field.top - gap - list.offsetHeight : field.bottom + gap}px`;
+        list.style.visibility = "visible";
+      }
+
+      function onScroll(event: Event) {
+        if (event.target !== list) positionList();
+      }
+
+      positionList();
+      window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+      window.addEventListener("resize", positionList);
+      viewport?.addEventListener("resize", positionList);
+      viewport?.addEventListener("scroll", positionList);
+      return () => {
+        window.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", positionList);
+        viewport?.removeEventListener("resize", positionList);
+        viewport?.removeEventListener("scroll", positionList);
+      };
+    }, [open, disabled, filtered]);
     const commitValue = useCallback(
       (next: string) => {
         if (!isControlled) {
@@ -394,9 +451,11 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
           </span>
           {open && !disabled ? (
             <ul
+              ref={listRef}
               id={listId}
               role="listbox"
-              className="absolute z-50 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-card py-1 shadow-lg"
+              style={{ visibility: "hidden" }}
+              className="fixed z-50 overflow-auto rounded-lg border border-border bg-card py-1 shadow-lg"
             >
               {filtered.length === 0 ? (
                 <li className="px-3 py-2 text-sm text-muted">No matches</li>
