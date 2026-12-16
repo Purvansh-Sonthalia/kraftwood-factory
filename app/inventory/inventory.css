@@ -105,6 +105,17 @@
 .inv-controls>.inv-field{flex:1 1 10rem}
 .inv-muted{color:var(--muted);font-size:.88rem}
 .inv-check{display:flex;align-items:center;gap:.4rem}
+.inventory [hidden]{display:none!important}
+.inv-configure{min-width:0}
+.inv-configure>p{color:var(--muted);max-width:75ch}
+.inv-configure-dialog{width:min(96vw,76rem)!important;max-height:92dvh!important}
+.inv-config-list{display:grid;gap:.8rem}
+.inv-config-group{display:grid;gap:.4rem;min-width:0}
+.inv-config-group>h3{padding:.25rem .4rem;border-bottom:1px solid var(--inv-edge);background:var(--inv-tint)}
+.inv-config-row{display:grid;grid-template-columns:minmax(5rem,.45fr) minmax(12rem,1fr) auto;align-items:center;gap:.5rem;border-bottom:1px solid var(--inv-edge);padding:.35rem 0}
+.inv-config-caption{display:grid;grid-template-columns:minmax(8rem,.65fr) minmax(8rem,1fr);align-items:center;gap:.5rem;min-width:0}
+.inv-config-caption>span{overflow-wrap:anywhere}
+@media(max-width:760px){.inv-config-row{grid-template-columns:minmax(4rem,.4fr) minmax(0,1fr)}.inv-config-row>.inv-row{grid-column:2}.inv-config-caption{grid-template-columns:minmax(0,1fr)}}
 @media(min-width:1100px){
   :is(.inv-sheet-section,.inv-fields,.inv-journal) :is(.inv-field,.inv-picker .select-field){grid-template-columns:minmax(6.5rem,32%) minmax(0,1fr);gap:.6rem;align-items:start}
   :is(.inv-sheet-section,.inv-fields,.inv-journal) :is(.inv-field,.inv-picker .select-field)>span{padding-block-start:.25rem}

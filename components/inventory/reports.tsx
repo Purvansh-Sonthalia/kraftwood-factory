@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, inv, inventoryRequest } from "@/lib/inventory/client";
 import { canConvert, catalog, defaultReport, fieldLabel, isNumeric, reportSchema, resolvePeriod, sourceLabels, sources, validateReport, type Report, type ReportFields, type ReportResult, type Source } from "@/lib/inventory/report";
-import { ErrorText, Field, href, useRead, WorksheetHeading } from "./shared";
+import { ErrorText, Field, href, InventoryCheck, useRead, WorksheetHeading } from "./shared";
 import { InventoryShortcuts, ShortcutKey } from "./shortcuts";
 
 type Saved = {id:string;name:string;shared:boolean;pinned:boolean;version:number;definition:Report};
@@ -154,11 +154,11 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
   const choices=kind==="filters"?inventoryFields:[...report.columns.map(c=>c.field),...report.formulas.map((_,i)=>"formula:"+i)];
   return <fieldset className="inv-line"><legend>{kind==="filters"?"Source filters":"Total filters"}</legend>
    {list.map((f,i)=><div className="inv-controls" key={i}>
-    <select aria-label="Filter column" value={f.field} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,field:e.target.value}:r)})}>
-     {choices.map(key=><option key={key} value={key}>{label(key)}</option>)}</select>
-    <select aria-label="Filter operator" value={f.op} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,op:e.target.value as typeof f.op}:r)})}>
-     {operations.map(op=><option key={op}>{op}</option>)}</select>
-    <input aria-label="Match value" value={f.value} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,value:e.target.value}:r)})}/>
+    <Field label="Filter column"><select value={f.field} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,field:e.target.value}:r)})}>
+     {choices.map(key=><option key={key} value={key}>{label(key)}</option>)}</select></Field>
+    <Field label="Filter operator"><select value={f.op} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,op:e.target.value as typeof f.op}:r)})}>
+     {operations.map(op=><option key={op}>{op}</option>)}</select></Field>
+    <Field label="Match value"><input value={f.value} onChange={e=>setReport({...report,[kind]:list.map((r,j)=>j===i?{...r,value:e.target.value}:r)})}/></Field>
     <button onClick={()=>setReport({...report,[kind]:list.filter((_,j)=>j!==i)})}>Remove</button>
    </div>)}
    <button onClick={()=>setReport({...report,[kind]:[...list,{field:choices[0],op:"contains",value:""}]})}>Add {kind==="filters"?"source filter":"total filter"}</button>
@@ -172,13 +172,12 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
  return <>
   <InventoryShortcuts commands={[
     {keys:["F2","Alt+F2"],label:"Period",run:()=>reportPeriod.current?.focus()},
-    {keys:["F12","Ctrl+B"],label:"Configure report",run:()=>expand(value=>!value)},
     ...(expanded?[{keys:["Alt+C"],label:"Add report column",run:()=>addColumn.current?.focus()}]:[]),
     {keys:["Alt+E","Ctrl+E"],label:"Export options",disabled:busy||pending||!result,run:()=>exportFirst.current?.focus()},
     {keys:["Ctrl+A"],label:"Apply report",disabled:pending,run},
   ]}/>
   <WorksheetHeading title={title} detail={periodLabel}>
-    <button onClick={()=>expand(!expanded)} aria-expanded={expanded}>Configure report <ShortcutKey>F12</ShortcutKey></button>
+    <button onClick={()=>expand(!expanded)} aria-expanded={expanded}>Report options</button>
     <button disabled={!result} onClick={()=>void copyLink()}>Copy report link</button>
     {(["csv","xlsx","pdf"] as const).map(format=><button ref={format==="csv"?exportFirst:undefined}
       disabled={busy||pending||!result} key={format} onClick={()=>void download(format)}>{format.toUpperCase()}</button>)}
@@ -218,11 +217,11 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
      <option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></Field>
    </div>
    <div className="inv-controls">
-    <label className="inv-check"><input type="checkbox" checked={report.descending} onChange={e=>setReport({...report,descending:e.target.checked})}/>Descending</label>
-    <label className="inv-check"><input type="checkbox" checked={report.filterMode==="any"} onChange={e=>setReport({...report,filterMode:e.target.checked?"any":"all"})}/>Match any source filter</label>
-    <label className="inv-check"><input type="checkbox" checked={report.subtotals} onChange={e=>setReport({...report,subtotals:e.target.checked})}/>Group subtotals</label>
-    <label className="inv-check"><input type="checkbox" checked={shared} onChange={e=>share(e.target.checked)}/>Share with Inventory operators</label>
-    <label className="inv-check"><input type="checkbox" checked={pinned} onChange={e=>pin(e.target.checked)}/>Pin to Gateway</label>
+    <InventoryCheck label="Descending" checked={report.descending} onChange={e=>setReport({...report,descending:e.target.checked})}/>
+    <InventoryCheck label="Match any source filter" checked={report.filterMode==="any"} onChange={e=>setReport({...report,filterMode:e.target.checked?"any":"all"})}/>
+    <InventoryCheck label="Group subtotals" checked={report.subtotals} onChange={e=>setReport({...report,subtotals:e.target.checked})}/>
+    <InventoryCheck label="Share with Inventory operators" checked={shared} onChange={e=>share(e.target.checked)}/>
+    <InventoryCheck label="Pin to Gateway" checked={pinned} onChange={e=>pin(e.target.checked)}/>
    </div>
    {report.source==="ageing"&&<fieldset className="inv-line"><legend>Age bands</legend>
     {report.ageBands.map((band,i)=><div className="inv-controls" key={i}>
@@ -236,32 +235,32 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    </fieldset>}
    <fieldset className="inv-line"><legend>Columns</legend>
     {report.columns.map((c,index)=><div className="inv-controls" key={c.field}>
-     <strong>{label(c.field)}</strong><input aria-label={"Column title: "+label(c.field)} placeholder="Custom heading" value={c.title??""}
+     <strong>{label(c.field)}</strong><Field label="Column title" configKey="column-title"><input aria-label={"Column title: "+label(c.field)} placeholder="Custom heading" value={c.title??""}
        onChange={e=>setReport({...report,columns:report.columns.map(col=>col.field===c.field?{...col,title:e.target.value}:col)})}/>
-     <select aria-label={"Aggregate "+label(c.field)} value={c.aggregate??""} onChange={e=>{
+     </Field><Field label="Aggregate"><select aria-label={"Aggregate "+label(c.field)} value={c.aggregate??""} onChange={e=>{
       const aggregate=(e.target.value||undefined) as typeof c.aggregate;
       setReport({...report,columns:report.columns.map(col=>col.field===c.field?{...col,aggregate,outputUnit:aggregate==="count"?undefined:col.outputUnit}:col)});
      }}>
       <option value="">Default</option><option value="count">Count</option>
     {isNumeric(c.field,fields)&&!["rate","supplier_rate","closing_rate"].includes(c.field)&&<option value="sum">sum</option>}
-      {isNumeric(c.field,fields)&&["avg","min","max"].map(op=><option key={op}>{op}</option>)}</select>
-     {(isNumeric(c.field,fields)||c.aggregate==="count")&&<input aria-label="Column decimal places" type="number" min={0} max={6}
+      {isNumeric(c.field,fields)&&["avg","min","max"].map(op=><option key={op}>{op}</option>)}</select></Field>
+     {(isNumeric(c.field,fields)||c.aggregate==="count")&&<Field label="Column decimal places"><input aria-label="Column decimal places" type="number" min={0} max={6}
       value={c.decimals??""} placeholder="Decimals" onChange={e=>setReport({...report,columns:report.columns.map((column,j)=>
-       index===j?{...column,decimals:e.target.value===""?undefined:Number(e.target.value)}:column)})}/>}
-     {canConvert(report.source,c.field)&&c.aggregate!=="count"&&<input aria-label="Column output unit" value={c.outputUnit??""}
+       index===j?{...column,decimals:e.target.value===""?undefined:Number(e.target.value)}:column)})}/></Field>}
+     {canConvert(report.source,c.field)&&c.aggregate!=="count"&&<Field label="Column output unit"><input aria-label="Column output unit" value={c.outputUnit??""}
       placeholder="Optional unit code" onChange={e=>setReport({...report,columns:report.columns.map((column,j)=>
-       index===j?{...column,outputUnit:e.target.value||undefined}:column)})}/>}
+       index===j?{...column,outputUnit:e.target.value||undefined}:column)})}/></Field>}
      <button aria-label={"Move "+label(c.field)+" up"} disabled={index===0} onClick={()=>reorder(index,-1)}>↑</button>
      <button aria-label={"Move "+label(c.field)+" down"} disabled={index===report.columns.length-1} onClick={()=>reorder(index,1)}>↓</button>
      <button disabled={report.columns.length<2} onClick={()=>setReport({...report,columns:report.columns.filter(a=>a.field!==c.field)})}>Remove</button>
     </div>)}
-    <select ref={addColumn} aria-label="Add column" value="" onChange={e=>{if(e.target.value)setReport({...report,columns:[...report.columns,{field:e.target.value}]});}}>
-     <option value="">Add column…</option>{inventoryFields.filter(k=>!report.columns.some(c=>c.field===k)).map(k=><option key={k} value={k}>{label(k)}</option>)}</select>
+    <Field label="Add column"><select ref={addColumn} value="" onChange={e=>{if(e.target.value)setReport({...report,columns:[...report.columns,{field:e.target.value}]});}}>
+     <option value="">Add column…</option>{inventoryFields.filter(k=>!report.columns.some(c=>c.field===k)).map(k=><option key={k} value={k}>{label(k)}</option>)}</select></Field>
    </fieldset>
    <fieldset className="inv-line"><legend>Grouping and subtotals</legend><div className="inv-controls">
     {report.groupBy.map(k=><button key={k} onClick={()=>setReport({...report,groupBy:report.groupBy.filter(g=>g!==k)})}>{label(k)} ×</button>)}
-    <select aria-label="Add grouping" value="" onChange={e=>{if(e.target.value)setReport({...report,groupBy:[...report.groupBy,e.target.value]});}}>
-      <option value="">Add grouping…</option>{inventoryFields.filter(k=>!report.groupBy.includes(k)).map(k=><option key={k} value={k}>{label(k)}</option>)}</select>
+    <Field label="Add grouping"><select value="" onChange={e=>{if(e.target.value)setReport({...report,groupBy:[...report.groupBy,e.target.value]});}}>
+      <option value="">Add grouping…</option>{inventoryFields.filter(k=>!report.groupBy.includes(k)).map(k=><option key={k} value={k}>{label(k)}</option>)}</select></Field>
    </div></fieldset>
    {filterEditor("filters")}{filterEditor("totalFilters")}
    <fieldset className="inv-line"><legend>Grouped source conditions</legend>
@@ -269,17 +268,17 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
      const setGroup=(next:typeof group)=>setReport({...report,filterGroups:report.filterGroups.map((g,i)=>i===index?next:g)});
      return <div className="inv-stack" key={index}>
       <div className="inv-controls"><strong>Group {index+1}</strong>
-       <select aria-label="Match within group" value={group.mode} onChange={e=>setGroup({...group,mode:e.target.value==="any"?"any":"all"})}>
+       <Field label="Match within group"><select value={group.mode} onChange={e=>setGroup({...group,mode:e.target.value==="any"?"any":"all"})}>
         <option value="all">Match all</option><option value="any">Match any</option>
-       </select>
+       </select></Field>
        <button onClick={()=>setReport({...report,filterGroups:report.filterGroups.filter((_,i)=>i!==index)})}>Remove group</button>
       </div>
       {group.filters.map((filter,i)=>{
        const update=(patch:Partial<typeof filter>)=>setGroup({...group,filters:group.filters.map((f,j)=>i===j?{...f,...patch}:f)});
        return <div className="inv-controls" key={i}>
-        <select aria-label="Grouped filter column" value={filter.field} onChange={e=>update({field:e.target.value})}>{inventoryFields.map(k=><option value={k} key={k}>{label(k)}</option>)}</select>
-        <select aria-label="Grouped filter operator" value={filter.op} onChange={e=>update({op:e.target.value as typeof filter.op})}>{operations.map(k=><option key={k}>{k}</option>)}</select>
-        <input aria-label="Grouped match value" value={filter.value} onChange={e=>update({value:e.target.value})}/>
+        <Field label="Grouped filter column"><select value={filter.field} onChange={e=>update({field:e.target.value})}>{inventoryFields.map(k=><option value={k} key={k}>{label(k)}</option>)}</select></Field>
+        <Field label="Grouped filter operator"><select value={filter.op} onChange={e=>update({op:e.target.value as typeof filter.op})}>{operations.map(k=><option key={k}>{k}</option>)}</select></Field>
+        <Field label="Grouped match value"><input value={filter.value} onChange={e=>update({value:e.target.value})}/></Field>
         <button onClick={()=>setGroup({...group,filters:group.filters.filter((_,j)=>i!==j)})}>Remove</button>
        </div>;
       })}
@@ -290,11 +289,11 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    </fieldset>
    <fieldset className="inv-line"><legend>Calculated columns</legend>
     {report.formulas.map((f,i)=>{
-      const select=(side:"left"|"right")=><select aria-label={side+" operand"} value={f[side]} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,[side]:e.target.value}:a)})}>
-       {report.columns.filter(c=>isNumeric(c.field,fields)||c.aggregate==="count").map(c=><option value={c.field} key={c.field}>{label(c.field)}</option>)}</select>;
-      return <div key={i} className="inv-controls"><input aria-label="Formula title" value={f.title} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,title:e.target.value}:a)})}/>
-       {select("left")}<select aria-label="Arithmetic operator" value={f.op} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,op:e.target.value as typeof f.op}:a)})}>
-        {["+","-","*","/"].map(op=><option key={op}>{op}</option>)}</select>{select("right")}
+      const select=(side:"left"|"right")=><Field label={side+" operand"}><select value={f[side]} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,[side]:e.target.value}:a)})}>
+       {report.columns.filter(c=>isNumeric(c.field,fields)||c.aggregate==="count").map(c=><option value={c.field} key={c.field}>{label(c.field)}</option>)}</select></Field>;
+      return <div key={i} className="inv-controls"><Field label="Formula title"><input value={f.title} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,title:e.target.value}:a)})}/></Field>
+       {select("left")}<Field label="Arithmetic operator"><select value={f.op} onChange={e=>setReport({...report,formulas:report.formulas.map((a,j)=>j===i?{...a,op:e.target.value as typeof f.op}:a)})}>
+        {["+","-","*","/"].map(op=><option key={op}>{op}</option>)}</select></Field>{select("right")}
        <button onClick={()=>setReport({...report,formulas:report.formulas.filter((_,j)=>j!==i)})}>Remove</button></div>;
     })}
     <button onClick={()=>{

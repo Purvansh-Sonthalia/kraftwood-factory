@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useCallback, useContext, useEffect, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { SelectField } from "@/components/ui/form-fields";
 import { errorMessage, inv, type Master } from "@/lib/inventory/client";
@@ -69,10 +69,38 @@ export function useRead<T>(name:string,args:Record<string,unknown>,enabled=true)
 export function ErrorText({children}:{children?:ReactNode}) {
   return children ? <p role="alert" className="inv-error">{children}</p> : null;
 }
-export function Field({label,children}:{label:string;children:ReactNode}) {
-  return <label className="inv-field"><span>{label}</span>{children}</label>;
+export function Field({label,children,configKey}:{label:string;children:ReactNode;configKey?:string}) {
+  const {scope,screens}=useContext(InventoryConfigureContext);
+  const key=configKey??inventoryFieldKey(label);
+  const setting=screens[scope]?.[key];
+  const required=isValidElement<{required?:boolean}>(children)&&children.props.required===true;
+  const style:CSSProperties|undefined=setting?.order===undefined?undefined:{order:setting.order};
+  return <label className="inv-field" data-inventory-config-screen={scope} data-inventory-config-field={key} hidden={setting?.visible===false&&!required} style={style}><span>{setting?.label||label}</span>{children}</label>;
+}
+export function InventoryCheck({label,configKey,...props}:{label:string;configKey?:string}&InputHTMLAttributes<HTMLInputElement>){
+  const {scope,screens}=useContext(InventoryConfigureContext);
+  const key=configKey??inventoryFieldKey(label);
+  const setting=screens[scope]?.[key];
+  const style:CSSProperties|undefined=setting?.order===undefined?undefined:{order:setting.order};
+  return <label className="inv-check" data-inventory-config-screen={scope} data-inventory-config-field={key} hidden={setting?.visible===false} style={style}>
+    <input {...props} type="checkbox"/><span>{setting?.label||label}</span>
+  </label>;
 }
 export const InventoryOrganization = createContext("");
+
+export type InventoryFieldSetting={visible?:boolean;label?:string;order?:number};
+export type InventoryUiConfiguration={revision:number;screens:Record<string,Record<string,InventoryFieldSetting>>};
+type InventoryConfigureContextValue={scope:string;screens:InventoryUiConfiguration["screens"]};
+export const InventoryConfigureContext=createContext<InventoryConfigureContextValue>({scope:"",screens:{}});
+
+export function inventoryFieldKey(label:string){
+  return label.trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+}
+
+export function InventoryConfigureScope({scope,children}:{scope:string;children:ReactNode}){
+  const parent=useContext(InventoryConfigureContext);
+  return <InventoryConfigureContext.Provider value={{...parent,scope}}>{children}</InventoryConfigureContext.Provider>;
+}
 
 export function WorksheetHeading({title,detail,children}:{title:string;detail?:string;children?:ReactNode}) {
   const organization=useContext(InventoryOrganization);
@@ -83,6 +111,9 @@ export function WorksheetHeading({title,detail,children}:{title:string;detail?:s
 }
 export function MasterPicker({org,kind,label,value,change,required=false,exclude,inline,accept}:{org:string;kind:string;label:string;value:string;
   change:(value:string)=>void;required?:boolean;exclude?:string;inline?:()=>void;accept?:(row:Master)=>boolean}) {
+  const {scope,screens}=useContext(InventoryConfigureContext);
+  const configKey=inventoryFieldKey(label);
+  const setting=screens[scope]?.[configKey];
   const [search,setSearch]=useState("");
   const [lastChoice,setLastChoice]=useState<Master>();
   const page=useRead<Master[]>("masters_page",{org,category:kind,search},!!org);
@@ -92,8 +123,9 @@ export function MasterPicker({org,kind,label,value,change,required=false,exclude
   const selected=retained??exact.data;
   const rows=(selected&&selected.id===value&&!found.some(row=>row.id===value)?[selected,...found]:found)
     .filter(row=>row.active&&row.id!==exclude&&(!accept||accept(row)) || row.id===value);
-  return <div className={inline?"inv-picker inv-picker-inline":"inv-picker"}>
-    <SelectField label={label} value={value} onChange={e=>{
+  const style:CSSProperties|undefined=setting?.order===undefined?undefined:{order:setting.order};
+  return <div className={inline?"inv-picker inv-picker-inline":"inv-picker"} data-inventory-config-screen={scope} data-inventory-config-field={configKey} hidden={setting?.visible===false&&!required} style={style}>
+    <SelectField label={setting?.label||label} value={value} onChange={e=>{
       setLastChoice(rows.find(row=>row.id===e.target.value));
       change(e.target.value);
     }} onQueryChange={setSearch} required={required}>
@@ -102,5 +134,15 @@ export function MasterPicker({org,kind,label,value,change,required=false,exclude
     </SelectField>
     {inline&&<button className="inv-picker-action" type="button" onClick={inline}>Create / alter</button>}
     <ErrorText>{page.error}</ErrorText>
+  </div>;
+}
+
+export function InventorySelectField({label,configKey,children,...props}:{label:string;configKey?:string;children:ReactNode}&React.SelectHTMLAttributes<HTMLSelectElement>){
+  const {scope,screens}=useContext(InventoryConfigureContext);
+  const key=configKey??inventoryFieldKey(label);
+  const setting=screens[scope]?.[key];
+  const style:CSSProperties|undefined=setting?.order===undefined?undefined:{order:setting.order};
+  return <div className="inv-picker" data-inventory-config-screen={scope} data-inventory-config-field={key} hidden={setting?.visible===false&&!props.required} style={style}>
+    <SelectField {...props} label={setting?.label||label}>{children}</SelectField>
   </div>;
 }

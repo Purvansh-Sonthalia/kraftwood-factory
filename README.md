@@ -17,6 +17,16 @@ pnpm dev
 
 Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env` using the same Supabase project settings as the attendance app. Run `pnpm lint`, `pnpm typecheck`, and `pnpm build` for local checks.
 
+## Inventory
+
+Inventory is part of Factory at `/inventory` and uses the same organization and sign-in. Owners and admins always have Inventory access. Supervisors need both Factory access and the Inventory toggle granted from **Factory Access**. Inventory is desktop-only.
+
+The **Configure** screen is organization-wide. Open it from Go To, the Gateway, or F12. Inventory operators (including owners and admins) can show or hide optional fields, change captions, and reorder fields by screen. Required stock identity, posting, reporting and period fields stay protected. Hiding a field preserves its stored value. All users in the organization see the same configured screens.
+
+Add extra typed stock-item attributes under **Masters → Custom fields**, then assign each field to a material family. The fields appear on that family's stock-item form and can also be configured. Arbitrary new fields are not supported on voucher and report forms; Configure adjusts the fields those screens already provide.
+
+Inventory schema lives in the mother repo's `../supabase/migrations/`, not in this app repository. The Inventory configuration store and RPCs are installed by `0029_inventory_ui_configuration.sql`. From the mother repo root, apply reviewed migrations with `pnpm db:push:linked`. No Edge Function deployment is needed for Inventory configuration.
+
 ## Factory rollout
 
 1. Test the shared migrations through `0018_factory_diagram_storage.sql` and `supabase/tests/0007_factory.test.sql` in a disposable Supabase project. These migrations seed production statuses, create the private bucket and install triggers on shared tables. Verify that existing Attendance accounts and worksite operations still work. Apply the migrations before enabling Factory traffic.

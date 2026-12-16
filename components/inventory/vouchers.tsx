@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SelectField } from "@/components/ui/form-fields";
 import { entryMovement, entryMovements, errorMessage, inv, inventoryRequest, movementNames, type Master, type Target, type Voucher } from "@/lib/inventory/client";
 import { QuickMaster } from "./masters";
-import { ErrorText, Field, MasterPicker, href, today, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
+import { ErrorText, Field, InventoryCheck, InventorySelectField, MasterPicker, href, today, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
 import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
 
 type Line = {
@@ -51,9 +50,9 @@ export function VoucherList({org}:{org:string}){
  }
  return <>
   <WorksheetHeading title="Voucher register"><Link className="inv-primary" href={href(org,"transactions/new")}>New voucher</Link></WorksheetHeading>
-  <section className="inv-panel inv-stack"><SelectField label="Voucher state" value={state} onChange={e=>{setState(e.target.value);setExtra([]);setFinished(false);}}>
+  <section className="inv-panel inv-stack"><InventorySelectField label="Voucher state" value={state} onChange={e=>{setState(e.target.value);setExtra([]);setFinished(false);}}>
    <option value="">Any state</option><option value="draft">Draft</option><option value="posted">Posted</option><option value="cancelled">Cancelled</option>
-  </SelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Posted</th><th>Reference</th><th>State</th></tr></thead>
+  </InventorySelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Posted</th><th>Reference</th><th>State</th></tr></thead>
    <tbody>{rows.map(v=><tr key={v.id}><td><Link href={href(org,"transactions/"+v.id)}>{v.number??"Draft "+v.id.slice(0,8)}</Link></td><td>{movementNames[v.kind]}</td><td>{v.posting_day}</td><td>{v.reference}</td><td>{v.state}</td></tr>)}</tbody>
   </table></div>{vouchers.data?.length===0&&<p>No vouchers found.</p>}
   {!finished&&vouchers.data?.length===50&&<button disabled={busy} onClick={()=>void more()}>Load more</button>}</section>
@@ -198,7 +197,7 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
     {draft.kind==="receipt"&&<>
       <Field label="Additional purchase cost (INR)"><input type="number" min="0" step="any" value={draft.freight} onChange={e=>change({freight:e.target.value})}/></Field>
       <Field label="Cost allocation"><select value={draft.allocation} onChange={e=>change({allocation:e.target.value})}><option value="value">By material value</option><option value="quantity">By quantity (same unit)</option><option value="manual">Manual shares</option></select></Field>
-      <label className="inv-check"><input type="checkbox" checked={draft.confirm_duplicate} onChange={e=>change({confirm_duplicate:e.target.checked})}/> Allow an additional receipt for this supplier reference</label>
+      <InventoryCheck label="Allow an additional receipt for this supplier reference" checked={draft.confirm_duplicate} onChange={e=>change({confirm_duplicate:e.target.checked})}/>
     </>}
     </section>
    </div>
@@ -259,17 +258,17 @@ function VoucherLine({org,index,row,kind,manual,showLot,patch,create,remove}:{or
  return <fieldset className="inv-line" data-voucher-line={row.key}>
   <legend>Line {index+1}</legend>
   <div className="inv-fields">
-   {kind==="waste"&&<label className="inv-check"><input type="checkbox" checked={wasteLinked} onChange={e=>{setWasteLinked(e.target.checked);if(!e.target.checked)patch({linked_voucher_id:"",linked_line_no:""});}}/> Already issued to this job</label>}
+   {kind==="waste"&&<InventoryCheck label="Already issued to this job" checked={wasteLinked} onChange={e=>{setWasteLinked(e.target.checked);if(!e.target.checked)patch({linked_voucher_id:"",linked_line_no:""});}}/>}
    {(usesLink||wasteLinked)&&<>
     <Field label="Find a posted voucher"><input type="search" value={referenceSearch} onChange={e=>setReferenceSearch(e.target.value)} placeholder="Voucher number or reference"/></Field>
-    <SelectField label="Posted voucher" value={row.linked_voucher_id} onChange={e=>patch({linked_voucher_id:e.target.value,linked_line_no:""})}>
+    <InventorySelectField label="Posted voucher" value={row.linked_voucher_id} onChange={e=>patch({linked_voucher_id:e.target.value,linked_line_no:""})}>
      <option value="">Choose a voucher</option>{linked.data&&!sourceChoices.some(v=>v.id===linked.data?.id)&&<option value={linked.data.id}>{linked.data.number}</option>}
      {sourceChoices.map(v=><option key={v.id} value={v.id}>{v.number} · {v.reference||v.posting_day}</option>)}
-    </SelectField>
-    <SelectField label="Original line" value={row.linked_line_no} onChange={e=>{
+    </InventorySelectField>
+    <InventorySelectField label="Original line" value={row.linked_line_no} onChange={e=>{
      const selected=linked.data?.lines?.find(l=>s(l.line_no)===e.target.value);
      patch({linked_line_no:e.target.value,variant_id:s(selected?.variant_id),unit:""});
-    }}><option value="">Choose a line</option>{linked.data?.lines?.map(l=><option key={s(l.line_no)} value={s(l.line_no)}>Line {s(l.line_no)} · {s(l.base_quantity)} {s(l.entered_unit)}</option>)}</SelectField>
+    }}><option value="">Choose a line</option>{linked.data?.lines?.map(l=><option key={s(l.line_no)} value={s(l.line_no)}>Line {s(l.line_no)} · {s(l.base_quantity)} {s(l.entered_unit)}</option>)}</InventorySelectField>
    </>}
    {kind==="transfer"?<>
     <div className="inv-journal">
@@ -285,10 +284,10 @@ function VoucherLine({org,index,row,kind,manual,showLot,patch,create,remove}:{or
     {incoming&&destinationPicker}
    </>}
    <Field label={kind==="count"?"Counted quantity":"Quantity"}><input type="number" step="any" min={kind==="count"?0:0.000001} required value={row.quantity} onChange={e=>patch({quantity:e.target.value})}/></Field>
-   {kind==="count"&&<SelectField label="Apply shortage to a stock layer" value={row.lot_label} onChange={e=>patch({lot_label:e.target.value})}>
+   {kind==="count"&&<InventorySelectField label="Apply shortage to a stock layer" value={row.lot_label} onChange={e=>patch({lot_label:e.target.value})}>
     <option value="">Oldest available layers (FIFO)</option>
     {layers.data?.map(lot=><option key={lot.id} value={lot.id}>{lot.number}{lot.label?" · "+lot.label:""} · {lot.quantity} on hand</option>)}
-   </SelectField>}
+   </InventorySelectField>}
    {kind!=="count"&&<Field label="Unit"><select value={row.unit} onChange={e=>patch({unit:e.target.value})}>
     <option value="">{units.data?.code||units.data?.name||"Base unit"}</option>
     {Object.keys((item.data?.properties.conversions??{}) as object).map(unit=><option key={unit}>{unit}</option>)}
@@ -302,11 +301,11 @@ function VoucherLine({org,index,row,kind,manual,showLot,patch,create,remove}:{or
     <Field label="Original receipt date (if known)"><input type="date" max={today()} value={row.received_on} onChange={e=>patch({received_on:e.target.value})}/></Field>
    </>}
    {(kind==="issue"||(kind==="waste"&&!wasteLinked))&&<div className="inv-picker">
-     <input type="search" aria-label="Find Factory target" placeholder="Find Factory item or site" value={find} onChange={e=>setFind(e.target.value)}/>
-     <SelectField label="Charge to" value={row.item_id||row.site_id} onChange={e=>{
+     <Field label="Find Factory target"><input type="search" placeholder="Find Factory item or site" value={find} onChange={e=>setFind(e.target.value)}/></Field>
+     <InventorySelectField label="Charge to" value={row.item_id||row.site_id} onChange={e=>{
       const selected=targets.data?.find(x=>x.id===e.target.value);
       patch({item_id:selected?.kind==="item"?selected.id:"",site_id:selected?.site_id??""});
-     }}><option value="">Non-job purpose</option>{targets.data?.map(t=><option key={t.id} value={t.id}>{t.kind==="site"?"Site · ":t.site_name+" · "}{t.name}{t.quantity!=null?" × "+t.quantity:""}</option>)}</SelectField>
+     }}><option value="">Non-job purpose</option>{targets.data?.map(t=><option key={t.id} value={t.id}>{t.kind==="site"?"Site · ":t.site_name+" · "}{t.name}{t.quantity!=null?" × "+t.quantity:""}</option>)}</InventorySelectField>
    </div>}
    <Field label="Line reason (optional)"><input value={row.reason} onChange={e=>patch({reason:e.target.value})}/></Field>
   </div>
@@ -420,7 +419,7 @@ function EvidenceView({org,id}:{org:string;id:string}){
   try{await inv("evidence_remove",{org,target});documents.refresh();}catch(e){fail(errorMessage(e));}
  }
  return <section className="inv-panel inv-stack"><h2>Evidence</h2><ErrorText>{failure||documents.error}</ErrorText>
-  <input type="file" aria-label="Attach evidence" disabled={busy} accept=".pdf,image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void request(file);e.target.value="";}}/>
+  <Field label="Attach evidence"><input type="file" disabled={busy} accept=".pdf,image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void request(file);e.target.value="";}}/></Field>
   <input ref={filePicker} type="file" hidden tabIndex={-1} accept=".pdf,image/png,image/jpeg,image/webp" onChange={e=>{
    const file=e.target.files?.[0];if(file&&replacement.current)void request(file,undefined,false,replacement.current);
    replacement.current="";e.target.value="";

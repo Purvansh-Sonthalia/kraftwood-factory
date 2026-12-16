@@ -10,12 +10,13 @@ import { errorMessage, inv, movementNames, type OrgAccess, type Voucher } from "
 import { ReportEditor } from "./reports";
 import { MasterScreen } from "./masters";
 import { VoucherScreen, VoucherList } from "./vouchers";
-import { confirmInventoryLeave, ErrorText, Field, href, InventoryOrganization, today, useRead, WorksheetHeading } from "./shared";
+import { confirmInventoryLeave, ErrorText, Field, href, InventoryConfigureContext, InventoryOrganization, today, useRead, WorksheetHeading, type InventoryUiConfiguration } from "./shared";
 import { advanceInventoryForm, InventoryShortcuts, InventoryShortcutSlot, inventoryOverlayOpen, ShortcutKey } from "./shortcuts";
 import { InventoryMenu } from "./inventory-menu";
+import { ConfigureScreen, inventoryConfigScope, inventoryConfigureScreens } from "./configuration";
 
 const navigation = [
-  ["","Gateway"],["masters","Masters"],["transactions","Transactions"],["reports","Reports"],["activity","Activity"],["settings","Period settings"],
+  ["","Gateway"],["masters","Masters"],["transactions","Transactions"],["reports","Reports"],["activity","Activity"],["configure","Configure"],["settings","Period settings"],
 ] as const;
 
 export function InventoryApp() {
@@ -29,12 +30,15 @@ export function InventoryApp() {
   const [jump,setJump]=useState(false);
   const [focus,setFocus]=useState(0);
   const [shortcutSlot,setShortcutSlot]=useState<HTMLDivElement|null>(null);
+  const [configureOpen,setConfigureOpen]=useState(false);
+  const [localConfiguration,setLocalConfiguration]=useState<{org:string;value:InventoryUiConfiguration}>();
   const path=useInventoryPath();
   const switcher=useRef<HTMLInputElement>(null);
   const jumpDialog=useRef<HTMLDialogElement>(null);
   const organization=useRef<HTMLSelectElement>(null);
   const actionPanel=useRef<HTMLDetailsElement>(null);
   const shortcutPanel=useRef<HTMLDetailsElement>(null);
+  const configureDialog=useRef<HTMLDialogElement>(null);
   const check=useCallback(async()=>{
     try {const result=await inv<OrgAccess[]>("access");setAccess(result);setFailure("");}
     catch(e){setAccess([]);setFailure(errorMessage(e));}
@@ -70,6 +74,16 @@ export function InventoryApp() {
   },[backHref,router]);
   const canOperate=!!org&&(org.operator||org.managing);
   const launchReports=useRead<SavedLink[]>("report_views",{org:org?.id},canOperate);
+  const configurationRead=useRead<InventoryUiConfiguration>("configuration",{org:org?.id},canOperate);
+  const configuration=localConfiguration&&localConfiguration.org===org?.id?localConfiguration.value:configurationRead.data??{revision:0,screens:{}};
+  const configurationLoaded=!!localConfiguration&&localConfiguration.org===org?.id||!!configurationRead.data;
+  const configScope=inventoryConfigScope(path);
+  useEffect(()=>{
+    if(!configureOpen)return;
+    const dialog=configureDialog.current;
+    dialog?.showModal();
+    return ()=>dialog?.close();
+  },[configureOpen]);
   useEffect(()=>{
     if(!jump)return;
     const dialog=jumpDialog.current;
@@ -80,7 +94,12 @@ export function InventoryApp() {
   useEffect(()=>{
     if(!org)return;
     const go=(event:KeyboardEvent)=>{
-      if(event.isComposing||event.defaultPrevented||event.repeat||inventoryOverlayOpen())return;
+      if(event.isComposing||event.defaultPrevented||event.repeat)return;
+      if(event.key==="F12"&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&
+        !document.querySelector('.inventory dialog[open], .inventory [role="dialog"]')){
+        event.preventDefault();setConfigureOpen(true);return;
+      }
+      if(inventoryOverlayOpen())return;
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==="g"){
         event.preventDefault();setJump(true);setFocus(0);
       }
@@ -111,7 +130,7 @@ export function InventoryApp() {
       ...(launchReports.data??[]).map((report):[string,string]=>[href(org.id,"reports/"+report.id),report.name]));
   }
   const choices=options.filter(([,label])=>label.toLowerCase().includes(goTo.trim().toLowerCase()));
-  return <div className="inventory">
+  return <InventoryConfigureContext.Provider value={{scope:configScope,screens:configuration.screens}}><div className="inventory">
     <header className="inv-top">
       <Link href={href(org.id)} className="inv-brand"><BrandLogo/> <strong>Inventory</strong></Link>
       <div className="inv-row">
@@ -136,6 +155,11 @@ export function InventoryApp() {
         {page==="settings"?<Settings org={org}/>:
           !canOperate?<section className="inv-panel"><h1>Inventory access required</h1><p>Supervisor access is managed in Factory Access.</p>
             <Link href={"/factory-access?org="+org.id}>Factory Access</Link></section>:
+          page==="configure"?<section className="inv-stack">
+            {configurationLoaded?<ConfigureScreen org={org.id} configuration={configuration} initialScope="masters.variant"
+              onSaved={value=>{setLocalConfiguration({org:org.id,value});configurationRead.refresh();}}/>:
+              configurationRead.error?<ErrorText>{configurationRead.error}</ErrorText>:<p role="status">Loading Inventory configuration…</p>}
+          </section>:
           page==="masters"?<MasterScreen key={path.join("/")} org={org.id} kind={path[1]} id={path[2]}/>:
           page==="transactions" ? path[1]?<VoucherScreen key={path.join("/")} org={org.id} id={path[1]}/>:<VoucherList org={org.id}/>:
           page==="reports"||page==="activity"?<ReportEditor key={path.join("/")} org={org.id} savedId={path[1]} activity={page==="activity"}/>:
@@ -155,6 +179,9 @@ export function InventoryApp() {
             <button type="button" aria-keyshortcuts="F3" onClick={()=>organization.current?.focus()}>
               <ShortcutKey>F3</ShortcutKey><span>Organization</span>
             </button>
+            {canOperate&&<button type="button" aria-keyshortcuts="F12" onClick={()=>setConfigureOpen(true)}>
+              <ShortcutKey>F12</ShortcutKey><span>Configure</span>
+            </button>}
             <div className="inv-shortcut-list" ref={setShortcutSlot}/>
           </div>
         </details>
@@ -184,7 +211,15 @@ export function InventoryApp() {
         <p className="inv-key-hint"><ShortcutKey>↑ / ↓</ShortcutKey> Move <ShortcutKey>Enter</ShortcutKey> Open <ShortcutKey>Esc</ShortcutKey> Close</p>
         <nav>{choices.map(([url,label],i)=><Link key={url} className={focus===i?"inv-highlight":undefined} href={url} onClick={()=>setJump(false)}>{label}</Link>)}</nav>
     </dialog>}
-  </div>;
+    {configureOpen&&<dialog ref={configureDialog} className="inv-configure-dialog" aria-label="Configure Inventory"
+      onCancel={event=>{event.preventDefault();if(confirmInventoryLeave(configureDialog.current??document))setConfigureOpen(false);}}>
+      <div className="inv-heading"><h2>Configure · {inventoryConfigureScreens.find(item=>item.id===configScope)?.label??configScope}</h2>
+        <button type="button" onClick={()=>{if(confirmInventoryLeave(configureDialog.current??document))setConfigureOpen(false);}}>Close</button></div>
+      {configurationLoaded?<ConfigureScreen org={org.id} configuration={configuration} initialScope={configScope}
+       onSaved={value=>{setLocalConfiguration({org:org.id,value});configurationRead.refresh();}}/>
+       :configurationRead.error?<ErrorText>{configurationRead.error}</ErrorText>:<p role="status">Loading Inventory configuration…</p>}
+    </dialog>}
+  </div></InventoryConfigureContext.Provider>;
 }
 function useInventoryPath(){return usePathname().split("/").slice(2).filter(Boolean);}
 type SavedLink={id:string;name:string;pinned:boolean};
@@ -210,6 +245,9 @@ function Gateway({org}:{org:string}){
       {label:"Stock with no recent usage",href:href(org,"reports",{source:"stock",view:"no-usage"})},
       {label:"Material costs",href:href(org,"reports",{source:"costs"})},
       {label:"Report builder",href:href(org,"reports",{source:"stock",view:"builder"})},
+    ]},
+    {label:"Configuration",entries:[
+      {label:"Configure Inventory",href:href(org,"configure")},
     ]},
    ]}/>
    <div className="inv-gateway-context">

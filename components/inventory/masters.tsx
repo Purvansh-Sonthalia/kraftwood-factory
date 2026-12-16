@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { entryMovement, entryMovements, errorMessage, inv, type Master } from "@/lib/inventory/client";
-import { confirmInventoryLeave, ErrorText, Field, MasterPicker, href, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
+import { confirmInventoryLeave, ErrorText, Field, InventoryCheck, InventoryConfigureScope, MasterPicker, href, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
 import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
 import { InventoryMenu } from "./inventory-menu";
 
@@ -72,8 +72,9 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
           if(id==="new")router.push(href(org,directory?"masters":"masters/"+selected+"/"+record.id));
           else{item.refresh();setListKey(k=>k+1);}
         }}/>}
-    </>: <section className="inv-panel inv-stack"><input ref={searchInput} type="search" aria-label={"Search "+kinds[selected].toLowerCase()} placeholder="Search name, code or specification" value={search}
+    </>: <section className="inv-panel inv-stack"><Field label={"Search "+kinds[selected].toLowerCase()}><input ref={searchInput} type="search" placeholder="Search name, code or specification" value={search}
       onChange={e=>{setSearch(e.target.value);setExtra([]);setMore(true);}}/>
+      </Field>
       <ErrorText>{failure||page.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Name</th><th>Code</th><th>Status</th></tr></thead>
       <tbody>{rows.map(row=><tr key={row.id}><td><Link href={href(org,"masters/"+selected+"/"+row.id,mode)}>{row.name}</Link></td><td>{row.code}</td><td>{row.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>
       {page.data?.length===0&&<p>No matching masters.</p>}
@@ -158,7 +159,7 @@ export function MasterEditor({org,kind,existing,template,onSaved,inline=false,re
   }catch(e){setFailure(errorMessage(e));}finally{setBusy(false);}
  }
  const parentKind=kind==="location"?"location":kind==="family"||kind==="group"?"group":kind==="field"||kind==="variant"?"family":kind==="threshold"?"variant":null;
- return <form ref={form} className="inv-panel inv-form" onSubmit={save} onChange={()=>{if(!readOnly)setDirty(true);}}
+ return <InventoryConfigureScope scope={"masters."+kind}><form ref={form} className="inv-panel inv-form" onSubmit={save} onChange={()=>{if(!readOnly)setDirty(true);}}
   onKeyDown={event=>{
    if(inline&&!busy&&!event.defaultPrevented&&!event.nativeEvent.isComposing&&!event.repeat&&event.ctrlKey&&
      !event.altKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==="a"&&
@@ -216,17 +217,17 @@ export function MasterEditor({org,kind,existing,template,onSaved,inline=false,re
    </section>}
   </div>
   <div className="inv-controls">
-   <label className="inv-check"><input type="checkbox" name="active" defaultChecked={state?.active??true}/> Active</label>
-   {kind==="family"&&<><label className="inv-check"><input type="checkbox" name="sheet" defaultChecked={flag(current.sheet)}/> Require sheet dimensions</label>
-    <label className="inv-check"><input type="checkbox" name="interchangeable" defaultChecked={flag(current.interchangeable)}/> Length and width interchangeable</label></>}
-   {kind==="location"&&<><label className="inv-check"><input type="checkbox" name="posting" defaultChecked={existing?flag(current.posting):true}/> Posting location</label>
-    <label className="inv-check"><input type="checkbox" name="unavailable" defaultChecked={flag(current.unavailable)}/> Unavailable for issues</label></>}
-   {kind==="preset"&&["require_reference","show_lot"].map(k=><label className="inv-check" key={k}><input type="checkbox" name={k} defaultChecked={flag(current[k])}/>{k.replaceAll("_"," ")}</label>)}
-   {kind==="field"&&["required","searchable","reportable","identifying"].map(k=><label className="inv-check" key={k}><input type="checkbox" name={k} defaultChecked={current[k]===undefined?k==="reportable":flag(current[k])}/>{k}</label>)}
+  <InventoryCheck label="Active" name="active" defaultChecked={state?.active??true}/>
+   {kind==="family"&&<><InventoryCheck label="Require sheet dimensions" name="sheet" defaultChecked={flag(current.sheet)}/>
+    <InventoryCheck label="Length and width interchangeable" name="interchangeable" defaultChecked={flag(current.interchangeable)}/></>}
+   {kind==="location"&&<><InventoryCheck label="Posting location" name="posting" defaultChecked={existing?flag(current.posting):true}/>
+    <InventoryCheck label="Unavailable for issues" name="unavailable" defaultChecked={flag(current.unavailable)}/></>}
+   {kind==="preset"&&["require_reference","show_lot"].map(k=><InventoryCheck key={k} label={k.replaceAll("_"," ")} name={k} defaultChecked={flag(current[k])}/>)}
+   {kind==="field"&&["required","searchable","reportable","identifying"].map(k=><InventoryCheck key={k} label={k} name={k} defaultChecked={current[k]===undefined?k==="reportable":flag(current[k])}/>)}
   </div>
   </fieldset>
   <ErrorText>{failure}</ErrorText>{notice&&<p role="status">{notice}</p>}
   {!readOnly&&<div className="inv-controls"><button type="submit" className="inv-primary" disabled={busy}>{busy?"Saving…":"Accept master"}<ShortcutKey>Ctrl+A</ShortcutKey></button>
    {existing&&kind==="variant"&&<Link href={href(org,"masters/variant/new",{copy:existing.id})}>Create similar</Link>}</div>}
- </form>;
+ </form></InventoryConfigureScope>;
 }
