@@ -372,6 +372,17 @@ body:has(dialog[open]) {
   & .repeat-save button {
     padding-inline: 6px;
   }
+  & .access-options {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: .5rem 1rem;
+  }
+  & .access-option {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+  }
   & .access-save {
     display: flex;
     gap: 8px;

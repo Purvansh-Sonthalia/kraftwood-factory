@@ -196,6 +196,7 @@ type SelectFieldProps = Omit<
   children: ReactNode;
   /** Show “Clear selection” when an empty-value placeholder option exists (default: auto). */
   clearable?: boolean;
+  onQueryChange?: (query: string) => void;
 };
 
 export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
@@ -212,6 +213,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
       onBlur,
       disabled,
       clearable,
+      onQueryChange,
       required,
       ...props
     },
@@ -250,7 +252,11 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
       if (el && el.value !== selectedValue) el.value = selectedValue;
     }, [selectedValue, options]);
 
-    const [query, setQuery] = useState("");
+    const [query, setLocalQuery] = useState("");
+    const setQuery = useCallback((next: string) => {
+      setLocalQuery(next);
+      onQueryChange?.(next.trim());
+    }, [onQueryChange]);
     const [open, setOpen] = useState(false);
 
     const searchRef = useRef<HTMLInputElement>(null);
@@ -265,9 +271,9 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
 
     const filtered = useMemo(() => {
       const q = query.trim().toLowerCase();
-      if (!q) return choiceOptions;
+      if (!q || onQueryChange) return choiceOptions;
       return choiceOptions.filter((o) => o.label.toLowerCase().includes(q));
-    }, [choiceOptions, query]);
+    }, [choiceOptions, onQueryChange, query]);
 
     useLayoutEffect(() => {
       searchRef.current?.setCustomValidity(
@@ -351,7 +357,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
         setQuery("");
         setOpen(false);
       },
-      [isControlled],
+      [isControlled, setQuery],
     );
 
     useEffect(() => {
@@ -364,10 +370,10 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
       };
       document.addEventListener("mousedown", onDoc);
       return () => document.removeEventListener("mousedown", onDoc);
-    }, [open]);
+    }, [open, setQuery]);
 
     return (
-      <div className="block text-sm" ref={rootRef}>
+      <div className="block text-sm select-field" ref={rootRef}>
         <span className="font-medium text-foreground" id={`${fieldId}-label`}>
           {label}
         </span>
@@ -469,6 +475,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
                   >
                     <button
                       type="button"
+                      tabIndex={-1}
                       disabled={opt.disabled}
                       className={`block w-full px-3 py-2 text-left text-sm hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 ${
                         index === active ||

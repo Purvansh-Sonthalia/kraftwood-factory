@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Actor } from "@/lib/factory";
-export type Changes = Record<string, boolean>;
+export type Changes = Record<string, { factory?: boolean; inventory?: boolean }>;
 export function AccessSwitch({
   name,
   checked,
@@ -54,8 +54,7 @@ export function FactoryAccess({
           </button>
         </header>
         <p>
-          Enabled supervisors can manage work items and worksites across Factory. Changes apply when
-          you save.
+          Supervisors with Factory access can also be granted Inventory access. Changes apply when you save.
         </p>
         <input
           type="search"
@@ -93,31 +92,46 @@ export function FactoryAccess({
               (!list.length ? (
                 <small>No supervisors in this group.</small>
               ) : (
-                list.map((p) => (
+                list.map((p) => {
+                  const pending = changes[p.id];
+                  const factory = pending?.factory ?? p.enabled;
+                  const inventory = pending?.inventory ?? !!p.inventory_enabled;
+                  const change = (patch: Changes[string]) => {
+                    const entry = { ...pending, ...patch };
+                    const next = { ...changes };
+                    if (entry.factory === p.enabled) delete entry.factory;
+                    if (entry.inventory === !!p.inventory_enabled || entry.factory === false) delete entry.inventory;
+                    if (entry.factory === undefined && entry.inventory === undefined) delete next[p.id];
+                    else next[p.id] = entry;
+                    update(next);
+                  };
+                  return (
                   <div className="row" key={p.id}>
                     <div>
                       <strong>{p.name}</strong>
                       <small>
                         {p.username}{" "}
-                        {p.id in changes &&
-                          (changes[p.id]
+                        {pending?.factory !== undefined &&
+                          (pending.factory
                             ? " · Will enable"
                             : " · Will disable")}
                       </small>
                     </div>
-                    <AccessSwitch
-                      name={"Access for " + p.name}
-                      disabled={busy}
-                      checked={changes[p.id] ?? enabled}
-                      onChange={(value) => {
-                        const next = { ...changes };
-                        if (value === enabled) delete next[p.id];
-                        else next[p.id] = value;
-                        update(next);
-                      }}
-                    />
+                    <div className="access-options">
+                      <div className="access-option">
+                        <span>Factory</span>
+                        <AccessSwitch name={"Factory access for " + p.name} disabled={busy}
+                          checked={factory} onChange={(value) => change({ factory: value })} />
+                      </div>
+                      {factory && <div className="access-option">
+                        <span>Inventory</span>
+                        <AccessSwitch name={"Inventory access for " + p.name} disabled={busy}
+                          checked={inventory} onChange={(value) => change({ inventory: value })} />
+                      </div>}
+                    </div>
                   </div>
-                ))
+                  );
+                })
               ))}
           </section>
         );

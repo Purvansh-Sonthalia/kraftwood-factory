@@ -53,6 +53,7 @@ export type Actor = {
   name: string;
   username: string;
   enabled: boolean;
+  inventory_enabled?: boolean;
 };
 export type EventRow = {
   id: number;

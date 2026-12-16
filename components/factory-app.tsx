@@ -8,10 +8,12 @@ import {
 import { useState, useEffect, useRef, useCallback } from "react";
 import SettingsPage from "@/components/factory-settings";
 import { FactoryAccess, type Changes } from "@/components/factory-access";
+import { useInventoryDesktop } from "@/components/inventory/desktop-access";
 import { ActivityFeed } from "@/components/factory-activity";
 import { SortableConfiguration } from "@/components/factory-configuration";
 import { ItemHistory } from "@/components/factory-history";
 import Link from "next/link";
+import { inv, type OrgAccess } from "@/lib/inventory/client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { canWorkAt, type Production, type Status, type Priority } from "@/lib/factory";
 import { factoryHref, factoryView, factoryPages, adminPage, type View } from "@/lib/factory-navigation";
@@ -57,16 +59,21 @@ export default function HomePage() {
   );
 }
 function Access() {
+  const inventoryDesktop = useInventoryDesktop();
   const { user, signOut } = useAuth();
   const previous = useRef<Org[]>([]);
   const query = useSearchParams();
   const router = useRouter();
   const [orgs, setOrgs] = useState<Org[]>([]),
     [error, setError] = useState("");
+  const [inventory, setInventory] = useState<OrgAccess[]>([]);
   const current = query.get("org");
   const check = useCallback(async () => {
     try {
-      const allowed = await rpc<Org[]>("access");
+      const [allowed, storeAccess] = await Promise.all([
+        rpc<Org[]>("access"),
+        inventoryDesktop ? inv<OrgAccess[]>("access").catch(() => []) : Promise.resolve([]),
+      ]);
       for (const old of previous.current) {
         if (
           !allowed.some((o) => o.id === old.id && o.role === old.role)
@@ -76,6 +83,7 @@ function Access() {
       }
       previous.current = allowed;
       setOrgs(allowed);
+      setInventory(storeAccess);
       setError(
         allowed.length
           ? ""
@@ -84,8 +92,9 @@ function Access() {
     } catch (e) {
       setError(message(e));
       setOrgs([]);
+      setInventory([]);
     }
-  }, [user]);
+  }, [user,inventoryDesktop]);
   useEffect(() => {
     const offline = () => {
       setOrgs((old) => old.filter((o) => o.role !== "supervisor"));
@@ -122,6 +131,7 @@ function Access() {
       scope={"factory:" + user.id + ":" + org.id}
       org={org}
       orgs={orgs}
+      inventory={inventoryDesktop ? inventory.find((entry) => entry.id === org.id) : undefined}
       select={(id) => router.push(factoryHref({ page: "Dashboard" }, id))}
     />
   );
@@ -143,11 +153,13 @@ function Factory({
   scope,
   org,
   orgs,
+  inventory,
   select,
 }: {
   scope: string;
   org: Org;
   orgs: Org[];
+  inventory?: OrgAccess;
   select: (id: string) => void;
 }) {
   const { signOut } = useAuth();
@@ -238,20 +250,28 @@ function Factory({
     fail("");
     notify("");
     try {
-      const batch = Object.entries(changes).map(([id, enabled]) => ({
-        id,
-        expected: !enabled,
-        enabled,
-      }));
+      const batch = people.filter((person) => person.id in changes).map((person) => {
+        const pending = changes[person.id];
+        return {
+          id: person.id,
+          expected: person.enabled,
+          enabled: pending.factory ?? person.enabled,
+          inventory: pending.inventory,
+          expected_inventory: pending.inventory === undefined ? undefined : !!person.inventory_enabled,
+        };
+      });
       await rpc("save_access", {
         org: org.id,
         changes: batch,
         request: crypto.randomUUID(),
       });
       pageCache.current.clear();
-      setPeople((rows) => rows.map((person) =>
-        person.id in changes ? { ...person, enabled: changes[person.id] } : person,
-      ));
+      setPeople((rows) => rows.map((person) => {
+        const pending = changes[person.id];
+        if (!pending) return person;
+        const enabled = pending.factory ?? person.enabled;
+        return { ...person, enabled, inventory_enabled: enabled && (pending.inventory ?? !!person.inventory_enabled) };
+      }));
       updateChanges({});
       notify("Factory access saved.");
     } catch (e) {
@@ -281,6 +301,7 @@ function Factory({
       const fresh = cached && Date.now() - cached.loadedAt < PAGE_CACHE_LIFETIME;
       const snapshot = fresh ? cached.snapshot : filters
         ? await rpc<Snapshot>("work_item_list", { org: org.id, ...filters })
+        : page === "Factory Access" ? await rpc<Snapshot>("access_roster", { org: org.id })
         : await rpc<Snapshot>("read", { org: org.id, page: rpcPage, target: id });
       if (num !== seq.current) return;
       if (!fresh) {
@@ -852,6 +873,9 @@ function Factory({
         <Link key={p} aria-current={page === p || (page === "Item" && p === "Work Items") ? "page" : undefined}
           href={factoryHref({ page: p }, org.id)} onNavigate={navigate}>{p}</Link>
       ))}
+      {inventory && <Link href={"/inventory" + (inventory.operator ? "" : "/settings") + "?org=" + org.id}>
+        {inventory.operator ? "Inventory" : "Inventory period settings"}
+      </Link>}
       <button
         onClick={async () => {
           if (!canLeave()) return;
@@ -897,6 +921,9 @@ function Factory({
               <button onClick={back}>‹ Back</button>
             )}
             {page !== "Settings" && <h1>{selected?.name || (page === "Item" && item ? item.name : page)}</h1>}
+            {inventory?.operator && (selected || (page === "Item" && item)) &&
+              <Link href={"/inventory/reports?" + new URLSearchParams({org:org.id,source:"costs",
+                ...(page === "Item" && item ? {item:item.id} : {site:selected!.id})})}>Material costs</Link>}
           </div>
           <ThemeToggle />
         </header>
