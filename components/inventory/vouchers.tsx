@@ -52,8 +52,8 @@ export function VoucherList({org}:{org:string}){
   <WorksheetHeading title="Voucher register"><Link className="inv-primary" href={href(org,"transactions/new")}>New voucher</Link></WorksheetHeading>
   <section className="inv-panel inv-stack"><InventorySelectField label="Voucher state" value={state} onChange={e=>{setState(e.target.value);setExtra([]);setFinished(false);}}>
    <option value="">Any state</option><option value="draft">Draft</option><option value="posted">Posted</option><option value="cancelled">Cancelled</option>
-  </InventorySelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Posted</th><th>Reference</th><th>State</th></tr></thead>
-   <tbody>{rows.map(v=><tr key={v.id}><td><Link href={href(org,"transactions/"+v.id)}>{v.number??"Draft "+v.id.slice(0,8)}</Link></td><td>{movementNames[v.kind]}</td><td>{v.posting_day}</td><td>{v.reference}</td><td>{v.state}</td></tr>)}</tbody>
+  </InventorySelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Date</th><th>Reference</th><th>State</th></tr></thead>
+   <tbody>{rows.map(v=><tr key={v.id}><td><Link href={href(org,"transactions/"+v.id)}>{v.number??"Draft"}</Link></td><td>{movementNames[v.kind]}</td><td>{v.posting_day??v.document_date}</td><td>{v.reference}</td><td>{v.state}</td></tr>)}</tbody>
   </table></div>{vouchers.data?.length===0&&<p>No vouchers found.</p>}
   {!finished&&vouchers.data?.length===50&&<button disabled={busy} onClick={()=>void more()}>Load more</button>}</section>
  </>;
@@ -343,9 +343,11 @@ function StockQuery({org,variant}:{org:string;variant:string}) {
 }
 
 function MovementTable({movements}:{movements:NonNullable<Voucher["movements"]>}){
- return <div className="inv-table"><table><thead><tr><th>Line</th><th>Layer ID</th><th>Location ID</th><th>Quantity</th><th>FIFO value (INR)</th></tr></thead>
- <tbody>{movements.map((m,i)=><tr key={i}><td>{s(m.line_no)}</td><td title={s(m.lot_id)}>{s(m.lot_id).slice(0,8)}</td>
- <td title={s(m.location_id)}>{s(m.location_id).slice(0,8)}</td><td className="inv-numeric">{s(m.quantity)}</td><td className="inv-numeric">{s(m.value)}</td></tr>)}</tbody></table></div>;
+ return <div className="inv-table"><table><thead><tr><th>Line</th><th>Stock layer</th><th>Location</th><th>Quantity</th><th>FIFO value (INR)</th></tr></thead>
+ <tbody>{movements.map((m,i)=><tr key={i}><td>{s(m.line_no)}</td>
+ <td>{s(m.stock_layer)||"Unlabeled layer"}</td>
+ <td>{[s(m.location_name),s(m.location_code)].filter(Boolean).join(" · ")||"Unknown location"}</td>
+ <td className="inv-numeric">{s(m.quantity)}</td><td className="inv-numeric">{s(m.value)}</td></tr>)}</tbody></table></div>;
 }
 function PostedVoucher({org,voucher}:{org:string;voucher:Voucher}){
  const router=useRouter();
@@ -368,7 +370,7 @@ function PostedVoucher({org,voucher}:{org:string;voucher:Voucher}){
   <section className="inv-panel inv-stack"><h2>{movementNames[voucher.kind]} · {voucher.state}{voucher.reversed?" · reversed":""}</h2>
     <p>{[voucher.posting_day,voucher.reference,voucher.reason,voucher.notes].filter(Boolean).join(" · ")}</p>
     <div className="inv-table"><table><thead><tr><th>Line</th><th>Stock item</th><th>Entered quantity</th><th>Material value</th></tr></thead>
-     <tbody>{voucher.lines?.map(l=><tr key={s(l.line_no)}><td>{s(l.line_no)}</td><td><Link href={href(org,"masters/variant/"+l.variant_id)}>{s(l.variant_name)||s(l.variant_id).slice(0,8)}</Link></td><td>{s(l.quantity)} {s(l.entered_unit)}</td><td>{s(l.landed_amount)}</td></tr>)}</tbody></table></div>
+     <tbody>{voucher.lines?.map(l=><tr key={s(l.line_no)}><td>{s(l.line_no)}</td><td><Link href={href(org,"masters/variant/"+l.variant_id)}>{s(l.variant_name)||"Stock item unavailable"}</Link></td><td>{s(l.quantity)} {s(l.entered_unit)}</td><td>{s(l.landed_amount)}</td></tr>)}</tbody></table></div>
     <MovementTable movements={voucher.movements??[]}/>
     {voucher.kind!=="reversal"&&<Link href={href(org,"transactions/new",{copy:voucher.id})}>Copy to new draft</Link>}
     {voucher.state==="posted"&&voucher.kind!=="reversal"&&!voucher.reversed&&<div className="inv-row"><Field label="Reversal reason">

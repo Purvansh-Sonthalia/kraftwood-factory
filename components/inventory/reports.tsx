@@ -12,6 +12,15 @@ import { InventoryShortcuts, ShortcutKey } from "./shortcuts";
 type Saved = {id:string;name:string;shared:boolean;pinned:boolean;version:number;definition:Report};
 type Definition = Report & { title?:string };
 const operations = ["contains","eq","neq","gte","lte","gt","lt","empty","in"] as const;
+const operatorField=(field:string)=>field!=="id"&&!field.endsWith("_id")&&field!=="before_data"&&field!=="after_data";
+function readableReport(definition:Report):Report{
+ const filters=definition.filters.filter(f=>operatorField(f.field));
+ const filterGroups=definition.filterGroups.map(group=>({...group,filters:group.filters.filter(f=>operatorField(f.field))})).filter(group=>group.filters.length>0);
+ const columns=definition.columns.filter(column=>operatorField(column.field));
+ return {...definition,columns:columns.length?columns:defaultReport(definition.source).columns,
+  groupBy:definition.groupBy.filter(operatorField),filters,filterGroups,totalFilters:definition.totalFilters.filter(f=>operatorField(f.field)),
+  sortBy:definition.sortBy&&operatorField(definition.sortBy)?definition.sortBy:undefined};
+}
 export async function saveDownload(blob: Blob,filename: string) {
   filename=filename.replace(/[\\/\u0000-\u001f]/g,"_");
   if(Capacitor.isNativePlatform()){
@@ -48,9 +57,9 @@ export function ReportEditor({org,savedId,activity=false}:{org:string;savedId?:s
 }
 function initialReport(source:Source,entry?:Saved,site?:string|null,item?:string|null,voucher?:string|null,entity?:string|null,layout?:string|null,stockView?:string|null){
   if(layout&&layout.length<=6500){
-    try {const parsed=reportSchema.safeParse(JSON.parse(layout));if(parsed.success&&parsed.data.source===source)return parsed.data;} catch { /* Keep the standard source for malformed links. */ }
+    try {const parsed=reportSchema.safeParse(JSON.parse(layout));if(parsed.success&&parsed.data.source===source)return readableReport(parsed.data);} catch { /* Keep the standard source for malformed links. */ }
   }
-  if(entry){const parsed=reportSchema.safeParse(entry.definition);if(parsed.success)return parsed.data;}
+  if(entry){const parsed=reportSchema.safeParse(entry.definition);if(parsed.success)return readableReport(parsed.data);}
   const definition=defaultReport(source);
   if(source==="stock"&&stockView==="no-usage"){
     definition.title="Stock with no usage in the last 30 days";
@@ -95,7 +104,8 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
  const summary=useMemo(()=>JSON.stringify(applied),[applied]);
  const inventoryFields=useMemo(()=>{
   const base=catalog[report.source];
-  return base.includes("variant_id")?[...base,"length","width","thickness","grade","finish",...Object.keys(fields)]:base;
+  const readable=base.filter(operatorField);
+  return base.includes("variant_id")?[...readable,"length","width","thickness","grade","finish",...Object.keys(fields)]:readable;
  },[report.source,fields]);
  const label=(key:string)=>fields[key]?.label??fieldLabel(key);
  useEffect(()=>{
@@ -198,11 +208,12 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    {catalog[report.source].includes("document_date")&&<Field label="Date basis"><select value={report.basis} onChange={e=>setReport({...report,basis:e.target.value as Report["basis"]})}>
     <option value="posting">Posting date</option><option value="document">Document date</option>
    </select></Field>}
-   {report.source==="activity"&&["actor","action","entity_id"].map(field=><Field key={field} label={label(field)}>
+   {report.source==="activity"&&["actor","action"].map(field=><Field key={field} label={label(field)}>
     <input type="search" value={report.drillFilters.find(f=>f.field===field)?.value??""} onChange={e=>activityFilter(field,e.target.value)}/>
    </Field>)}
    <button className="inv-primary" onClick={run}>Run report <ShortcutKey>Ctrl+A</ShortcutKey></button>
   </section>
+  {report.source==="activity"&&report.drillFilters.some(f=>f.field==="entity_id")&&<p className="inv-muted">Showing activity for the selected record. <button onClick={()=>activityFilter("entity_id","")}>Clear record filter</button></p>}
   {expanded&&<section className="inv-panel inv-stack">
    <div className="inv-fields">
     <Field label="Title"><input ref={configureTitle} value={title} onChange={e=>setTitle(e.target.value)}/></Field>

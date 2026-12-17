@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
-import { errorMessage, inv, movementNames, type OrgAccess, type Voucher } from "@/lib/inventory/client";
+import { errorMessage, inv, movementNames, platformIsAdmin, removeInventoryFiles, type OrgAccess, type Voucher } from "@/lib/inventory/client";
 import { ReportEditor } from "./reports";
 import { MasterScreen } from "./masters";
 import { VoucherScreen, VoucherList } from "./vouchers";
@@ -16,7 +16,7 @@ import { InventoryMenu } from "./inventory-menu";
 import { ConfigureScreen, inventoryConfigScope, inventoryConfigureScreens } from "./configuration";
 
 const navigation = [
-  ["","Gateway"],["masters","Masters"],["transactions","Transactions"],["reports","Reports"],["activity","Activity"],["configure","Configure"],["settings","Period settings"],
+  ["","Gateway"],["masters","Masters"],["transactions","Transactions"],["reports","Reports"],["activity","Activity"],["configure","Configure"],["settings","Settings"],
 ] as const;
 
 export function InventoryApp() {
@@ -25,6 +25,7 @@ export function InventoryApp() {
   const { user,signOut }=useAuth();
   const router=useRouter();
   const [access,setAccess]=useState<OrgAccess[]>();
+  const [hyperadmin,setHyperadmin]=useState(false);
   const [failure,setFailure]=useState("");
   const [goTo,setGoTo]=useState("");
   const [jump,setJump]=useState(false);
@@ -51,6 +52,11 @@ export function InventoryApp() {
     window.addEventListener("online",poll);
     return ()=>{clearInterval(timer);document.removeEventListener("visibilitychange",poll);window.removeEventListener("online",poll);};
   },[check,user?.id]);
+  useEffect(()=>{
+    let live=true;
+    void platformIsAdmin().then(value=>{if(live)setHyperadmin(value);}).catch(()=>{if(live)setHyperadmin(false);});
+    return ()=>{live=false;};
+  },[user?.id]);
   const org=selected ? access?.find(o=>o.id===selected) : access?.find(o=>o.operator||o.managing)??access?.[0];
   const orgId=org?.id;
   useEffect(()=>{
@@ -121,7 +127,7 @@ export function InventoryApp() {
   </main>;
 
   const page=section;
-  const visible=navigation.filter(([id])=>id==="settings"?org.managing:canOperate);
+  const visible=navigation.filter(([id])=>id==="settings"?org.managing||hyperadmin:canOperate);
   const options: [string,string][] = visible.map(([section,label])=>[href(org.id,section),label]);
   if(canOperate){
     options.push([href(org.id,"transactions/new",{kind:"receipt"}),"Receive stock"],
@@ -152,7 +158,7 @@ export function InventoryApp() {
             <span aria-current="page">{visible.find(([id])=>id===page)?.[1]??"Inventory"}</span>}
         </nav>}
         <ErrorText>{failure}</ErrorText>
-        {page==="settings"?<Settings org={org}/>:
+          {page==="settings"?<Settings org={org} hyperadmin={hyperadmin}/>:
           !canOperate?<section className="inv-panel"><h1>Inventory access required</h1><p>Supervisor access is managed in Factory Access.</p>
             <Link href={"/factory-access?org="+org.id}>Factory Access</Link></section>:
           page==="configure"?<section className="inv-stack">
@@ -252,7 +258,7 @@ function Gateway({org}:{org:string}){
    ]}/>
    <div className="inv-gateway-context">
     <section className="inv-panel"><h2>Recent drafts {gateway.data?.draft_count??""}</h2><ErrorText>{gateway.error}</ErrorText>
-     <nav>{gateway.data?.drafts?.slice(0,6).map(v=><Link key={v.id} href={href(org,"transactions/"+v.id)}>{movementNames[v.kind]} · {v.reference||v.id.slice(0,8)}</Link>)}</nav>
+     <nav>{gateway.data?.drafts?.slice(0,6).map(v=><Link key={v.id} href={href(org,"transactions/"+v.id)}>{movementNames[v.kind]} · {v.reference||"Draft"}</Link>)}</nav>
      {!gateway.data&&!gateway.error&&<p role="status">Loading drafts…</p>}
      {gateway.data?.draft_count===0&&<p>No open drafts.</p>}</section>
     {!!reports.data?.some(r=>r.pinned)&&<section className="inv-panel"><h2>Pinned reports</h2><nav>{reports.data.filter(r=>r.pinned).map(r=><Link key={r.id} href={href(org,"reports/"+r.id)}>{r.name}</Link>)}</nav></section>}
@@ -260,21 +266,38 @@ function Gateway({org}:{org:string}){
   </div>
  </>;
 }
-function Settings({org}:{org:OrgAccess}){
+function Settings({org,hyperadmin}:{org:OrgAccess;hyperadmin:boolean}){
  const [failure,setFailure]=useState("");
  const [busy,setBusy]=useState(false);
  const [closed,setClosed]=useState("");
  const [reason,setReason]=useState("");
  const [notice,setNotice]=useState("");
+ const [resetName,setResetName]=useState("");
+ const [resetBusy,setResetBusy]=useState(false);
  const form=useRef<HTMLFormElement>(null);
  async function savePeriod(){
   setBusy(true);setFailure("");setNotice("");
   try{await inv("period",{org:org.id,close_date:closed||null,close_opening:false,reason});setNotice("Saved.");}
   catch(e){setFailure(errorMessage(e));}finally{setBusy(false);}
  }
+ async function resetInventory(){
+  if(resetName!==org.name)return;
+  setResetBusy(true);setFailure("");setNotice("");
+  try{
+   const removed=await inv<{vouchers:number;masters:number;reports:number;evidence:number}>("reset",{org:org.id,confirmation:resetName});
+   setResetName("");
+   try{
+    const files=await removeInventoryFiles(org.id);
+    setNotice(`Inventory reset complete. Removed ${removed.vouchers} vouchers, ${removed.masters} masters, ${removed.reports} saved reports, ${removed.evidence} evidence records, and ${files} stored files. Default Main Store and Sheet masters were restored.`);
+   }catch(e){
+    setNotice(`Inventory records reset. Removed ${removed.vouchers} vouchers and ${removed.masters} masters. Default Main Store and Sheet masters were restored.`);
+    setFailure(`Storage file cleanup failed. Type the organization name and run the reset again to retry cleanup. ${errorMessage(e)}`);
+   }
+  }catch(e){setFailure(errorMessage(e));}finally{setResetBusy(false);}
+ }
  return <>
-  <WorksheetHeading title="Inventory period settings"/><ErrorText>{failure}</ErrorText>{notice&&<p role="status">{notice}</p>}
-  {!org.managing?<p>Organization owners and admins manage period close.</p>:<>
+  <WorksheetHeading title={hyperadmin&&!org.managing?"Inventory reset":"Inventory period settings"}/><ErrorText>{failure}</ErrorText>{notice&&<p role="status">{notice}</p>}
+  {org.managing&&<>
    <InventoryShortcuts commands={[{keys:["Ctrl+A"],label:"Save period settings",disabled:busy,run:()=>form.current?.requestSubmit()}]}/>
    <section className="inv-panel">
     <form ref={form} className="inv-form" onKeyDown={advanceInventoryForm} onSubmit={e=>{e.preventDefault();void savePeriod();}}>
@@ -284,5 +307,11 @@ function Settings({org}:{org:OrgAccess}){
     </form>
    </section>
   </>}
+  {hyperadmin&&<section className="inv-panel inv-stack">
+   <h2>Reset all Inventory data</h2>
+   <p>This permanently removes this organization’s vouchers, masters, saved reports, activity history, and attached evidence. Inventory operator grants and screen configuration stay in place. Main Store and Sheet are recreated as the starting masters.</p>
+   <Field label={`Type “${org.name}” to confirm`}><input value={resetName} onChange={e=>setResetName(e.target.value)} autoComplete="off"/></Field>
+   <button className="inv-danger" disabled={resetBusy||resetName!==org.name} onClick={()=>void resetInventory()}>{resetBusy?"Resetting Inventory…":"Reset all Inventory data"}</button>
+  </section>}
  </>;
 }

@@ -15,6 +15,29 @@ export async function inv<T>(name:string,args:Record<string,unknown>={}):Promise
   if(error) throw new Error(error.message);
   return data as T;
 }
+export async function platformIsAdmin():Promise<boolean>{
+  const {data,error}=await getSupabaseClient().rpc("platform_is_admin");
+  if(error) throw new Error(error.message);
+  return data===true;
+}
+export async function removeInventoryFiles(org:string):Promise<number>{
+  const bucket=getSupabaseClient().storage.from("inventory-private");
+  const paths:string[]=[];
+  let offset=0;
+  while(true){
+    const {data,error}=await bucket.list(org,{limit:1000,offset});
+    if(error)throw new Error(error.message);
+    const entries=data??[];
+    paths.push(...entries.filter(entry=>!!entry.id).map(entry=>org+"/"+entry.name));
+    if(entries.length<1000)break;
+    offset+=entries.length;
+  }
+  for(let index=0;index<paths.length;index+=100){
+    const {error}=await bucket.remove(paths.slice(index,index+100));
+    if(error)throw new Error(error.message);
+  }
+  return paths.length;
+}
 export async function inventoryRequest(path:string,body:unknown) {
   const {data}=await getSupabaseClient().auth.getSession();
   if(!data.session) throw new Error("Sign in again to continue.");

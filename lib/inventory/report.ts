@@ -364,7 +364,7 @@ export function defaultReport(source: Source): Report {
     costs:["site","item","material","dimensions","unit","issued_quantity","returned_quantity","quantity","amount"],
     counts:["date","material","location","book_quantity","counted_quantity","quantity","amount","reason"],
     waste:["date","material","location","quantity","amount","already_charged","original_issue","site","reason"],
-    activity:["occurred_at","actor","action","entity_id","before_data","after_data"],
+    activity:["occurred_at","actor","action"],
   };
   return { source, columns:(defaults[source]??catalog[source]).map(field=>({field})),
     groupBy:source==="costs"?["site","item","material","dimensions","unit"]:[], filters:[],drillFilters:[],filterGroups:[],totalFilters:[],formulas:[],subtotals:true,filterMode:"all",period:"fixed",basis:"posting",descending:false,compare:"none",
