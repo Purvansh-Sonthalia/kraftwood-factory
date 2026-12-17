@@ -1211,6 +1211,18 @@ function Factory({
                     {item.priority} priority{" "}
                     {item.target_date && " · Due " + item.target_date}
                   </p>
+                  {item.created_at && (
+                    <p>
+                      <small>Created at</small>
+                      <time dateTime={item.created_at}>
+                        {new Intl.DateTimeFormat("en-IN", {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                          timeZone: siteFor(item).timezone,
+                        }).format(new Date(item.created_at))}
+                      </time>
+                    </p>
+                  )}
                   {item.dimensions && (
                     <p>
                       <small>Dimensions</small>

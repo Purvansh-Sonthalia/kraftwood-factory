@@ -36,6 +36,7 @@ export type Diagram = {
 };
 export type Item = {
   id: string;
+  created_at: string | null;
   name: string;
   version: number;
   worksite_id: string;
