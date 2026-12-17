@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { entryMovement, entryMovements, errorMessage, inv, type Master } from "@/lib/inventory/client";
 import { confirmInventoryLeave, ErrorText, Field, InventoryCheck, InventoryConfigureScope, MasterPicker, href, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
 import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
@@ -25,6 +25,8 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   const mode=display?{mode:"display"}:undefined;
   const [search,setSearch]=useState("");
   const searchInput=useRef<HTMLInputElement>(null);
+  const masterTable=useRef<HTMLDivElement>(null);
+  const [activeRow,setActiveRow]=useState(0);
   const [extra,setExtra]=useState<Master[]>([]);
   const [listKey,setListKey]=useState(0);
   const page=useRead<Master[]>("masters_page",{org,category:selected,search},!!kind&&!id);
@@ -34,6 +36,35 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   const [more,setMore]=useState(true);
   const [loading,setLoading]=useState(false);
   const [failure,setFailure]=useState("");
+  useEffect(()=>{
+    if(kind&&!id)searchInput.current?.focus({preventScroll:true});
+  },[kind,id]);
+  function focusMasterRow(index:number){
+    const row=masterTable.current?.querySelectorAll<HTMLTableRowElement>("tbody tr")[index];
+    if(!row)return;
+    setActiveRow(index);
+    row.focus({preventScroll:true});
+    const container=masterTable.current?.getBoundingClientRect();
+    const bounds=row.getBoundingClientRect();
+    if(container&&bounds.top<container.top)masterTable.current!.scrollTop-=container.top-bounds.top;
+    else if(container&&bounds.bottom>container.bottom)masterTable.current!.scrollTop+=bounds.bottom-container.bottom;
+  }
+  function masterListKey(event:ReactKeyboardEvent<HTMLTableRowElement>){
+    if(event.target!==event.currentTarget)return;
+    if(event.key==="Enter"){
+      event.preventDefault();
+      event.currentTarget.querySelector<HTMLAnchorElement>("a[href]")?.click();
+      return;
+    }
+    if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+    const count=masterTable.current?.querySelectorAll("tbody tr").length??0;
+    if(!count)return;
+    event.preventDefault();
+    const current=Array.from(masterTable.current?.querySelectorAll("tbody tr")??[]).indexOf(event.currentTarget);
+    const next=event.key==="Home"?0:event.key==="End"?count-1:
+      Math.max(0,Math.min(current+(event.key==="ArrowDown"?1:-1),count-1));
+    focusMasterRow(next);
+  }
   async function next(){
     const last=rows.at(-1);
     if(!last||loading)return;
@@ -45,7 +76,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   }
   if(!kind)return <>
     <WorksheetHeading title="Inventory masters"/>
-    <InventoryMenu label="Inventory masters menu" groups={[
+    <InventoryMenu label="Inventory masters menu" autoFocus groups={[
       {label:"Stock items",entries:[
         {label:"Create",href:href(org,"masters/variant/new",{via:"directory"})},
         {label:"Display",href:href(org,"masters/variant",{mode:"display"})},
@@ -73,10 +104,20 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
           else{item.refresh();setListKey(k=>k+1);}
         }}/>}
     </>: <section className="inv-panel inv-stack"><Field label={"Search "+kinds[selected].toLowerCase()}><input ref={searchInput} type="search" placeholder="Search name, code or specification" value={search}
-      onChange={e=>{setSearch(e.target.value);setExtra([]);setMore(true);}}/>
+      onChange={e=>{setSearch(e.target.value);setActiveRow(0);setExtra([]);setMore(true);}}
+      onKeyDown={event=>{
+        if(["ArrowDown","ArrowUp"].includes(event.key)){
+          event.preventDefault();
+          if(rows.length)focusMasterRow(event.key==="ArrowDown"?0:rows.length-1);
+        }else if(event.key==="Enter"){
+          event.preventDefault();
+          if(rows.length)focusMasterRow(Math.min(activeRow,rows.length-1));
+        }
+      }}/>
       </Field>
-      <ErrorText>{failure||page.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Name</th><th>Code</th><th>Status</th></tr></thead>
-      <tbody>{rows.map(row=><tr key={row.id}><td><Link href={href(org,"masters/"+selected+"/"+row.id,mode)}>{row.name}</Link></td><td>{row.code}</td><td>{row.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>
+      <ErrorText>{failure||page.error}</ErrorText><div className="inv-table" ref={masterTable}><table><thead><tr><th>Name</th><th>Code</th><th>Status</th></tr></thead>
+      <tbody>{rows.map((row,index)=><tr key={row.id} tabIndex={activeRow===index?0:-1} onFocus={()=>setActiveRow(index)} onKeyDown={masterListKey}>
+        <td><Link tabIndex={-1} href={href(org,"masters/"+selected+"/"+row.id,mode)}>{row.name}</Link></td><td>{row.code}</td><td>{row.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>
       {page.data?.length===0&&<p>No matching masters.</p>}
       {more&&page.data?.length===100&&<button disabled={loading} onClick={()=>void next()}>Load more</button>}
     </section>}
@@ -89,7 +130,10 @@ export function QuickMaster({org,kind,initialId,onClose,onPick}:{org:string;kind
   const dialog=useRef<HTMLDialogElement>(null);
   const [id,setId]=useState(initialId??"");
   const item=useRead<Master>("get_master",{org,target:id},!!id);
-  useEffect(()=>{dialog.current?.showModal();},[]);
+  useEffect(()=>{
+    dialog.current?.showModal();
+    (dialog.current?.querySelector<HTMLElement>("[role=combobox]")??dialog.current?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus();
+  },[]);
   function canClose(){return !dialog.current||confirmInventoryLeave(dialog.current);}
   function close(){if(canClose())onClose();}
   return <dialog ref={dialog} onCancel={e=>{e.preventDefault();close();}}><div className="inv-heading">
@@ -227,7 +271,7 @@ export function MasterEditor({org,kind,existing,template,onSaved,inline=false,re
   </div>
   </fieldset>
   <ErrorText>{failure}</ErrorText>{notice&&<p role="status">{notice}</p>}
-  {!readOnly&&<div className="inv-controls"><button type="submit" className="inv-primary" disabled={busy}>{busy?"Saving…":"Accept master"}<ShortcutKey>Ctrl+A</ShortcutKey></button>
+  {!readOnly&&<div className="inv-controls"><button type="submit" aria-keyshortcuts="Control+A" className="inv-primary" disabled={busy}>{busy?"Saving…":"Accept master"}<ShortcutKey>Ctrl+A</ShortcutKey></button>
    {existing&&kind==="variant"&&<Link href={href(org,"masters/variant/new",{copy:existing.id})}>Create similar</Link>}</div>}
  </form></InventoryConfigureScope>;
 }

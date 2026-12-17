@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { entryMovement, entryMovements, errorMessage, inv, inventoryRequest, movementNames, type Master, type Target, type Voucher } from "@/lib/inventory/client";
 import { QuickMaster } from "./masters";
 import { ErrorText, Field, InventoryCheck, InventorySelectField, MasterPicker, href, today, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
-import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
+import { advanceInventoryForm, InventoryShortcuts, inventoryTableRowFocus, inventoryTableRowKey, ShortcutKey } from "./shortcuts";
 
 type Line = {
   key:string; variant_id:string; source_id:string; destination_id:string; quantity:string; unit:string;
@@ -53,7 +53,8 @@ export function VoucherList({org}:{org:string}){
   <section className="inv-panel inv-stack"><InventorySelectField label="Voucher state" value={state} onChange={e=>{setState(e.target.value);setExtra([]);setFinished(false);}}>
    <option value="">Any state</option><option value="draft">Draft</option><option value="posted">Posted</option><option value="cancelled">Cancelled</option>
   </InventorySelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Date</th><th>Reference</th><th>State</th></tr></thead>
-   <tbody>{rows.map(v=><tr key={v.id}><td><Link href={href(org,"transactions/"+v.id)}>{v.number??"Draft"}</Link></td><td>{movementNames[v.kind]}</td><td>{v.posting_day??v.document_date}</td><td>{v.reference}</td><td>{v.state}</td></tr>)}</tbody>
+   <tbody>{rows.map((v,index)=><tr key={v.id} data-inventory-keyboard-row tabIndex={index===0?0:-1} onFocus={inventoryTableRowFocus} onKeyDown={inventoryTableRowKey}>
+    <td><Link tabIndex={-1} href={href(org,"transactions/"+v.id)}>{v.number??"Draft"}</Link></td><td>{movementNames[v.kind]}</td><td>{v.posting_day??v.document_date}</td><td>{v.reference}</td><td>{v.state}</td></tr>)}</tbody>
   </table></div>{vouchers.data?.length===0&&<p>No vouchers found.</p>}
   {!finished&&vouchers.data?.length===50&&<button disabled={busy} onClick={()=>void more()}>Load more</button>}</section>
  </>;
@@ -92,6 +93,10 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
  const reasons=useRead<Master[]>("masters_page",{org,category:"reason"});
  const numbering=useRead<Master[]>("masters_page",{org,category:"series"});
  const target=(v:Voucher)=>href(org,"transactions/"+v.id);
+ useEffect(()=>{
+  if(initial?.id)return;
+  form.current?.querySelector<HTMLElement>("select:not([hidden]),[role=combobox],input:not([type=hidden])")?.focus({preventScroll:true});
+ },[initial?.id]);
  useEffect(()=>{if(preview)reviewHeading.current?.focus();},[preview]);
  useLayoutEffect(()=>{
   if(!focusLine.current)return;
@@ -106,6 +111,11 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
  }
  function update(key:string,patch:Partial<Line>){change({lines:draft.lines.map(row=>row.key===key?{...row,...patch}:row)});}
  const activeLine=()=>draft.lines.find(row=>row.key===lastLine.current)??draft.lines[0];
+ function addLine(){
+  const next=line({source_id:draft.lines.at(-1)?.source_id,destination_id:draft.lines.at(-1)?.destination_id});
+  focusLine.current=next.key;
+  change({lines:[...draft.lines,next]});
+ }
  useInventoryLeaveWarning(dirty);
  function payload(){
    if(draft.require_reference&&!draft.reference.trim())throw new Error("This preset requires a document reference.");
@@ -160,9 +170,11 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
         .find(section=>section.dataset.voucherLine===row.key)?.querySelector<HTMLButtonElement>("[data-stock-query]")?.click();
     }},
     {keys:["Ctrl+D"],label:"Remove current line",disabled:busy||draft.lines.length<2,run:()=>change({lines:draft.lines.filter(row=>row.key!==activeLine().key)})},
+    {keys:["Alt+N"],label:"Add voucher line",disabled:busy||draft.lines.length>=100,run:addLine},
+    {keys:["Ctrl+S"],label:"Save draft",disabled:busy,run:()=>void action("save")},
     {keys:["Alt+X"],label:"Cancel draft",disabled:busy||!stored,run:()=>void action("cancel")},
     {keys:["Ctrl+A"],label:"Review posting",disabled:busy,run:()=>form.current?.requestSubmit()},
-  ]} hint="Use Enter or Tab to advance. Use Ctrl+A to review, then Enter on Confirm and post."/>
+  ]} hint="Enter moves forward; Backspace on an empty field moves back. Use Shift+Enter for a new line in notes. Use Ctrl+A to review, then Enter on Confirm and post."/>
   <WorksheetHeading title={stored?"Voucher draft":"New voucher"} detail={draft.kind==="transfer"?"Stock journal":movementNames[draft.kind]}>
     <Link href={href(org,"transactions")}>Voucher register</Link>
   </WorksheetHeading>
@@ -208,13 +220,10 @@ function VoucherEditor({org,initial,requested,onPosted}:{org:string;initial?:Vou
         change({lines:draft.lines.filter(x=>x.key!==row.key)});
       }:undefined}/>)}
    <div className="inv-controls">
-    <button type="button" disabled={busy||draft.lines.length>=100} onClick={()=>{
-      const next=line({source_id:draft.lines.at(-1)?.source_id,destination_id:draft.lines.at(-1)?.destination_id});
-      focusLine.current=next.key;change({lines:[...draft.lines,next]});
-    }}>Add line</button>
-    <button type="button" disabled={busy} onClick={()=>void action("save")}>Save draft</button>
-    {stored&&<button type="button" disabled={busy} onClick={()=>void action("cancel")}>Cancel draft</button>}
-    <button type="submit" className="inv-primary" disabled={busy}>Preview posting <ShortcutKey>Ctrl+A</ShortcutKey></button>
+    <button type="button" aria-keyshortcuts="Alt+N" disabled={busy||draft.lines.length>=100} onClick={addLine}>Add line <ShortcutKey>Alt+N</ShortcutKey></button>
+    <button type="button" aria-keyshortcuts="Control+S" disabled={busy} onClick={()=>void action("save")}>Save draft <ShortcutKey>Ctrl+S</ShortcutKey></button>
+    {stored&&<button type="button" aria-keyshortcuts="Alt+X" disabled={busy} onClick={()=>void action("cancel")}>Cancel draft <ShortcutKey>Alt+X</ShortcutKey></button>}
+    <button type="submit" aria-keyshortcuts="Control+A" className="inv-primary" disabled={busy}>Preview posting <ShortcutKey>Ctrl+A</ShortcutKey></button>
    </div>
    <ErrorText>{error}</ErrorText>{notice&&<p role="status">{notice}</p>}
   </form>
@@ -312,11 +321,11 @@ function VoucherLine({org,index,row,kind,manual,showLot,patch,create,remove}:{or
   <ErrorText>{linked.error||balance.error||targets.error||layers.error}</ErrorText>
   <div className="inv-controls">
    {balance.data&&kind!=="transfer"&&<span className="inv-muted">Source on hand: {balance.data.quantity} {units.data?.code}</span>}
-   {row.variant_id&&<button type="button" data-stock-query onClick={()=>setStockQuery(!stockQuery)} aria-expanded={stockQuery}>Stock Query</button>}
+   {row.variant_id&&<button type="button" data-stock-query aria-keyshortcuts="Alt+S" onClick={()=>setStockQuery(!stockQuery)} aria-expanded={stockQuery}>Stock Query <ShortcutKey>Alt+S</ShortcutKey></button>}
    {kind==="count"&&balance.data&&<button type="button" onClick={()=>patch({count_version:balance.data!.version})}>
     {row.count_version===balance.data.version?"Book balance reviewed":"Confirm reviewed book balance"}
    </button>}
-   {remove&&<button type="button" onClick={remove}>Remove line</button>}
+   {remove&&<button type="button" aria-keyshortcuts="Control+D" onClick={remove}>Remove line <ShortcutKey>Ctrl+D</ShortcutKey></button>}
   </div>
   {stockQuery&&<StockQuery org={org} variant={row.variant_id}/>}
  </fieldset>;
@@ -338,13 +347,13 @@ function StockQuery({org,variant}:{org:string;variant:string}) {
  },[org,variant]);
  return <section className="inv-panel"><h3>Available stock layers</h3><ErrorText>{data.error}</ErrorText>
    {data.rows.length?<div className="inv-table"><table><thead><tr><th>Location</th><th>Lot</th><th>Received</th><th>On hand</th><th>FIFO value</th></tr></thead>
-    <tbody>{data.rows.map((row,i)=><tr key={i}><td>{row.location}</td><td>{row.lot}</td><td>{row.date}</td><td>{row.quantity}</td><td>{row.amount}</td></tr>)}</tbody></table></div>:<p>Stock layers appear once loaded.</p>}
+    <tbody>{data.rows.map((row,i)=><tr key={i} data-inventory-keyboard-row tabIndex={i===0?0:-1} onFocus={inventoryTableRowFocus} onKeyDown={inventoryTableRowKey}><td>{row.location}</td><td>{row.lot}</td><td>{row.date}</td><td>{row.quantity}</td><td>{row.amount}</td></tr>)}</tbody></table></div>:<p>Stock layers appear once loaded.</p>}
  </section>;
 }
 
 function MovementTable({movements}:{movements:NonNullable<Voucher["movements"]>}){
  return <div className="inv-table"><table><thead><tr><th>Line</th><th>Stock layer</th><th>Location</th><th>Quantity</th><th>FIFO value (INR)</th></tr></thead>
- <tbody>{movements.map((m,i)=><tr key={i}><td>{s(m.line_no)}</td>
+ <tbody>{movements.map((m,i)=><tr key={i} data-inventory-keyboard-row tabIndex={i===0?0:-1} onFocus={inventoryTableRowFocus} onKeyDown={inventoryTableRowKey}><td>{s(m.line_no)}</td>
  <td>{s(m.stock_layer)||"Unlabeled layer"}</td>
  <td>{[s(m.location_name),s(m.location_code)].filter(Boolean).join(" · ")||"Unknown location"}</td>
  <td className="inv-numeric">{s(m.quantity)}</td><td className="inv-numeric">{s(m.value)}</td></tr>)}</tbody></table></div>;
@@ -370,12 +379,13 @@ function PostedVoucher({org,voucher}:{org:string;voucher:Voucher}){
   <section className="inv-panel inv-stack"><h2>{movementNames[voucher.kind]} · {voucher.state}{voucher.reversed?" · reversed":""}</h2>
     <p>{[voucher.posting_day,voucher.reference,voucher.reason,voucher.notes].filter(Boolean).join(" · ")}</p>
     <div className="inv-table"><table><thead><tr><th>Line</th><th>Stock item</th><th>Entered quantity</th><th>Material value</th></tr></thead>
-     <tbody>{voucher.lines?.map(l=><tr key={s(l.line_no)}><td>{s(l.line_no)}</td><td><Link href={href(org,"masters/variant/"+l.variant_id)}>{s(l.variant_name)||"Stock item unavailable"}</Link></td><td>{s(l.quantity)} {s(l.entered_unit)}</td><td>{s(l.landed_amount)}</td></tr>)}</tbody></table></div>
+     <tbody>{voucher.lines?.map((l,index)=><tr key={s(l.line_no)} data-inventory-keyboard-row tabIndex={index===0?0:-1} onFocus={inventoryTableRowFocus} onKeyDown={inventoryTableRowKey}>
+      <td>{s(l.line_no)}</td><td><Link tabIndex={-1} href={href(org,"masters/variant/"+l.variant_id)}>{s(l.variant_name)||"Stock item unavailable"}</Link></td><td>{s(l.quantity)} {s(l.entered_unit)}</td><td>{s(l.landed_amount)}</td></tr>)}</tbody></table></div>
     <MovementTable movements={voucher.movements??[]}/>
     {voucher.kind!=="reversal"&&<Link href={href(org,"transactions/new",{copy:voucher.id})}>Copy to new draft</Link>}
-    {voucher.state==="posted"&&voucher.kind!=="reversal"&&!voucher.reversed&&<div className="inv-row"><Field label="Reversal reason">
+    {voucher.state==="posted"&&voucher.kind!=="reversal"&&!voucher.reversed&&<form className="inv-row" onKeyDown={advanceInventoryForm} onSubmit={event=>{event.preventDefault();void reverse();}}><Field label="Reversal reason">
      <input value={reason} onChange={e=>{setReason(e.target.value);setRequest(crypto.randomUUID());}}/></Field>
-     <button disabled={busy||!reason.trim()} onClick={()=>void reverse()}>Post reversal</button></div>}
+     <button type="submit" disabled={busy||!reason.trim()}>Post reversal</button></form>}
     <ErrorText>{failure}</ErrorText>
   </section>
   {voucher.state!=="cancelled"&&<EvidenceView org={org} id={voucher.id}/>}

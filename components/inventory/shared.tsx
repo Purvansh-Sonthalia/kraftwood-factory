@@ -4,6 +4,7 @@ import { createContext, isValidElement, useCallback, useContext, useEffect, useS
 import { useAuth } from "@/components/auth/auth-provider";
 import { SelectField } from "@/components/ui/form-fields";
 import { errorMessage, inv, type Master } from "@/lib/inventory/client";
+import { ShortcutKey } from "./shortcuts";
 
 export const href = (org:string,path="",params:Record<string,string>={}) =>
   "/inventory" + (path ? "/" + path : "") + "?" + new URLSearchParams({org,...params});
@@ -132,7 +133,7 @@ export function MasterPicker({org,kind,label,value,change,required=false,exclude
       <option value="">Choose {label.toLowerCase()}</option>
       {rows.map(row=><option key={row.id} value={row.id}>{row.name}{row.code ? " · "+row.code:""}{row.kind==="variant" ? [row.properties.length,row.properties.width,row.properties.thickness].filter(Boolean).join(" × ") ? " · "+[row.properties.length,row.properties.width,row.properties.thickness].filter(Boolean).join(" × ")+" "+String(row.properties.dimension_unit??"mm"):"":""}</option>)}
     </SelectField>
-    {inline&&<button className="inv-picker-action" type="button" onClick={inline}>Create / alter</button>}
+    {inline&&<button className="inv-picker-action" type="button" aria-keyshortcuts="Alt+C" onClick={inline}>Create / alter <ShortcutKey>Alt+C</ShortcutKey></button>}
     <ErrorText>{page.error}</ErrorText>
   </div>;
 }

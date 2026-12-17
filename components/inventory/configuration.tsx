@@ -139,7 +139,7 @@ export function ConfigureScreen({org,configuration,initialScope,onSaved}:{org:st
    </div>}
    <ErrorText>{failure}</ErrorText>{notice&&<p role="status">{notice}</p>}
    <div className="inv-controls"><button type="button" onClick={reset}>Restore screen defaults</button>
-    <button type="submit" className="inv-primary" disabled={busy}>{busy?"Saving…":"Save configuration"} <ShortcutKey>Ctrl+A</ShortcutKey></button></div>
+    <button type="submit" aria-keyshortcuts="Control+A" className="inv-primary" disabled={busy}>{busy?"Saving…":"Save configuration"} <ShortcutKey>Ctrl+A</ShortcutKey></button></div>
   </form>
  </section>;
 }

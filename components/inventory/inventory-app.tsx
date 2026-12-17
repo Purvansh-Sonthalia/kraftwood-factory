@@ -11,12 +11,12 @@ import { ReportEditor } from "./reports";
 import { MasterScreen } from "./masters";
 import { VoucherScreen, VoucherList } from "./vouchers";
 import { confirmInventoryLeave, ErrorText, Field, href, InventoryConfigureContext, InventoryOrganization, today, useRead, WorksheetHeading, type InventoryUiConfiguration } from "./shared";
-import { advanceInventoryForm, InventoryShortcuts, InventoryShortcutSlot, inventoryOverlayOpen, ShortcutKey } from "./shortcuts";
-import { InventoryMenu } from "./inventory-menu";
+import { advanceInventoryForm, handleLooseInventoryBackspace, InventoryShortcuts, InventoryShortcutSlot, inventoryOverlayOpen, ShortcutKey } from "./shortcuts";
+import { InventoryCommandMenu, InventoryMenu } from "./inventory-menu";
 import { ConfigureScreen, inventoryConfigScope, inventoryConfigureScreens } from "./configuration";
 
 const navigation = [
-  ["","Gateway"],["masters","Masters"],["transactions","Transactions"],["reports","Reports"],["activity","Activity"],["configure","Configure"],["settings","Settings"],
+  ["","Gateway"],["masters","Masters"],["transactions","Vouchers"],["reports","Reports"],["activity","Activity"],["configure","Configure"],["settings","Settings"],
 ] as const;
 
 export function InventoryApp() {
@@ -28,12 +28,14 @@ export function InventoryApp() {
   const [hyperadmin,setHyperadmin]=useState(false);
   const [failure,setFailure]=useState("");
   const [goTo,setGoTo]=useState("");
+  const [jumpMode,setJumpMode]=useState<"goto"|"switch">("goto");
   const [jump,setJump]=useState(false);
   const [focus,setFocus]=useState(0);
   const [shortcutSlot,setShortcutSlot]=useState<HTMLDivElement|null>(null);
   const [configureOpen,setConfigureOpen]=useState(false);
   const [localConfiguration,setLocalConfiguration]=useState<{org:string;value:InventoryUiConfiguration}>();
   const path=useInventoryPath();
+  const routeFocusKey=path.join("/")+"?"+query.toString();
   const switcher=useRef<HTMLInputElement>(null);
   const jumpDialog=useRef<HTMLDialogElement>(null);
   const organization=useRef<HTMLSelectElement>(null);
@@ -79,6 +81,9 @@ export function InventoryApp() {
     if(backHref&&confirmInventoryLeave())router.push(backHref);
   },[backHref,router]);
   const canOperate=!!org&&(org.operator||org.managing);
+  const openVoucher=useCallback((kind:string)=>{
+    if(org&&canOperate&&confirmInventoryLeave())router.push(href(org.id,"transactions/new",{kind}));
+  },[org,canOperate,router]);
   const launchReports=useRead<SavedLink[]>("report_views",{org:org?.id},canOperate);
   const configurationRead=useRead<InventoryUiConfiguration>("configuration",{org:org?.id},canOperate);
   const configuration=localConfiguration&&localConfiguration.org===org?.id?localConfiguration.value:configurationRead.data??{revision:0,screens:{}};
@@ -88,6 +93,7 @@ export function InventoryApp() {
     if(!configureOpen)return;
     const dialog=configureDialog.current;
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>("select:not(:disabled),input:not(:disabled),button:not(:disabled)")?.focus();
     return ()=>dialog?.close();
   },[configureOpen]);
   useEffect(()=>{
@@ -101,16 +107,36 @@ export function InventoryApp() {
     if(!org)return;
     const go=(event:KeyboardEvent)=>{
       if(event.isComposing||event.defaultPrevented||event.repeat)return;
+      if(handleLooseInventoryBackspace(event))return;
+      if(inventoryOverlayOpen())return;
       if(event.key==="F12"&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&
         !document.querySelector('.inventory dialog[open], .inventory [role="dialog"]')){
         event.preventDefault();setConfigureOpen(true);return;
       }
-      if(inventoryOverlayOpen())return;
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==="g"){
-        event.preventDefault();setJump(true);setFocus(0);
+        event.preventDefault();setJumpMode("goto");setGoTo("");setJump(true);setFocus(0);
+      }
+      if(event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==="g"){
+        event.preventDefault();setJumpMode("switch");setGoTo("");setJump(true);setFocus(0);
       }
       if(event.key==="F3"&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
         event.preventDefault();organization.current?.focus();
+      }
+      if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==="k"){
+        event.preventDefault();organization.current?.focus();
+      }
+      if(event.key==="F1"&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+        event.preventDefault();
+        if(shortcutPanel.current){shortcutPanel.current.open=true;shortcutPanel.current.querySelector<HTMLButtonElement>("button")?.focus();}
+      }
+      const voucherKinds:Record<string,string>={
+        "Alt+F9":"receipt","Alt+F8":"issue","Alt+F7":"transfer",
+        "Ctrl+F7":"count","Ctrl+F6":"job_return","Ctrl+F5":"supplier_return",
+      };
+      const combo=[event.ctrlKey?"Ctrl":event.altKey?"Alt":"",event.key].filter(Boolean).join("+");
+      if(canOperate&&!event.metaKey&&!event.shiftKey&&!(event.ctrlKey&&event.altKey)&&voucherKinds[combo]){
+        event.preventDefault();openVoucher(voucherKinds[combo]);
+        return;
       }
       if(!event.altKey&&!event.metaKey&&!event.shiftKey&&
         ((!event.ctrlKey&&event.key==="Escape")||(event.ctrlKey&&event.key.toLowerCase()==="q"))){
@@ -119,7 +145,18 @@ export function InventoryApp() {
     };
     window.addEventListener("keydown",go);
     return ()=>window.removeEventListener("keydown",go);
-  },[org,navigateBack]);
+  },[org,navigateBack,canOperate,openVoucher,router]);
+  useEffect(()=>{
+    if(!org)return;
+    const main=document.querySelector<HTMLElement>(".inventory .inv-layout main");
+    if(!main)return;
+    const target=main.querySelector<HTMLElement>(
+      'nav.inv-menu a, .inv-form select:not([hidden]), .inv-form [role="combobox"], .inv-form input:not([type="hidden"]):not([hidden]), .inv-form textarea, .inv-panel [role="combobox"], .inv-panel select:not([hidden]), .inv-panel input:not([type="hidden"]):not([hidden]), .inv-panel textarea, .inv-table tr[tabindex="0"]'
+    );
+    if(target){target.focus({preventScroll:true});return;}
+    const action=main.querySelector<HTMLElement>(".inv-page-title a[href],.inv-page-title button:not(:disabled),.inv-controls a[href],.inv-controls button:not(:disabled),button:not(:disabled),a[href]");
+    action?.focus({preventScroll:true});
+  },[routeFocusKey,org?.id,canOperate]);
   if(!access)return <main className="inventory inv-empty">Checking Inventory access…</main>;
   if(!org)return <main className="inventory inv-empty"><BrandLogo/><h1>Inventory access required</h1>
     <ErrorText>{failure||"Choose an organization where you have Inventory access."}</ErrorText>
@@ -132,6 +169,11 @@ export function InventoryApp() {
   if(canOperate){
     options.push([href(org.id,"transactions/new",{kind:"receipt"}),"Receive stock"],
       [href(org.id,"transactions/new",{kind:"issue"}),"Issue to production"],
+      [href(org.id,"transactions/new",{kind:"transfer"}),"Transfer stock"],
+      [href(org.id,"transactions/new",{kind:"job_return"}),"Return from job"],
+      [href(org.id,"transactions/new",{kind:"supplier_return"}),"Return to supplier"],
+      [href(org.id,"transactions/new",{kind:"waste"}),"Waste or loss"],
+      [href(org.id,"transactions/new",{kind:"count"}),"Physical count"],
       [href(org.id,"reports",{source:"costs"}),"Material costs"],
       ...(launchReports.data??[]).map((report):[string,string]=>[href(org.id,"reports/"+report.id),report.name]));
   }
@@ -139,6 +181,12 @@ export function InventoryApp() {
   return <InventoryConfigureContext.Provider value={{scope:configScope,screens:configuration.screens}}><div className="inventory">
     <header className="inv-top">
       <Link href={href(org.id)} className="inv-brand"><BrandLogo/> <strong>Inventory</strong></Link>
+      <InventoryCommandMenu label="Inventory system menu" commands={[
+        {key:"Alt+K",label:"Company",run:()=>organization.current?.focus()},
+        {key:"Alt+G",label:"Go To",run:()=>{setJumpMode("goto");setGoTo("");setJump(true);setFocus(0);}},
+        {key:"Ctrl+G",label:"Switch To",run:()=>{setJumpMode("switch");setGoTo("");setJump(true);setFocus(0);}},
+        {key:"F1",label:"Help",run:()=>{if(shortcutPanel.current){shortcutPanel.current.open=true;shortcutPanel.current.querySelector<HTMLButtonElement>("button")?.focus();}}},
+      ]}/>
       <div className="inv-row">
         <select ref={organization} aria-label="Organization" value={org.id} onChange={e=>{
           if(confirmInventoryLeave())router.push(href(e.target.value));
@@ -172,22 +220,59 @@ export function InventoryApp() {
           page===""?<Gateway org={org.id}/>:<section className="inv-panel"><h1>Page not found</h1><Link href={href(org.id)}>Back to Inventory</Link></section>}
       </main>
       <aside className="inv-actions" aria-label="Inventory actions">
-        <details ref={actionPanel}><summary>Inventory actions</summary><nav>
-          {visible.map(([id,label])=><Link key={id} aria-current={page===id?"page":undefined} href={href(org.id,id)}>{label}</Link>)}
-          {page==="transactions"&&canOperate&&<Link href={href(org.id,"transactions/new")}>New voucher</Link>}
-        </nav></details>
-        <details ref={shortcutPanel} className="inv-shortcuts">
+        <details ref={actionPanel} onKeyDownCapture={event=>{
+          if(event.target!==event.currentTarget.querySelector("summary")||!event.currentTarget.open||!(["ArrowDown","ArrowUp"].includes(event.key)))return;
+          const links=Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(".inv-menu a"));
+          if(!links.length)return;
+          event.preventDefault();
+          links[event.key==="ArrowDown"?0:links.length-1]?.focus();
+        }}><summary>Inventory actions</summary>
+          <InventoryMenu label="Inventory actions menu" groups={[{label:"Navigation",entries:[
+            ...visible.map(([id,label])=>({label,href:href(org.id,id)})),
+            ...(page==="transactions"&&canOperate?[{label:"New voucher",href:href(org.id,"transactions/new")}]:[]),
+          ]}]}/>
+        </details>
+        <details ref={shortcutPanel} className="inv-shortcuts" onKeyDownCapture={event=>{
+          if(event.target!==event.currentTarget.querySelector("summary")||!event.currentTarget.open||!(["ArrowDown","ArrowUp"].includes(event.key)))return;
+          const buttons=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".inv-shortcut-list button:not(:disabled)"));
+          if(!buttons.length)return;
+          event.preventDefault();
+          buttons[event.key==="ArrowDown"?0:buttons.length-1]?.focus();
+        }}>
           <summary>Keyboard controls</summary>
-          <div className="inv-shortcut-list">
-            <button type="button" aria-keyshortcuts="Alt+G" onClick={()=>{setJump(true);setFocus(0);}}>
+          <div className="inv-shortcut-list" onKeyDownCapture={event=>{
+            if(!(event.target instanceof HTMLButtonElement)||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+            const buttons=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+            const index=buttons.indexOf(event.target);
+            if(index<0||!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+            event.preventDefault();
+            const next=event.key==="Home"?0:event.key==="End"?buttons.length-1:
+              Math.max(0,Math.min(index+(event.key==="ArrowDown"?1:-1),buttons.length-1));
+            buttons[next]?.focus();
+          }}>
+            <button type="button" aria-keyshortcuts="Alt+G" onClick={()=>{setJumpMode("goto");setGoTo("");setJump(true);setFocus(0);}}>
               <ShortcutKey>Alt+G</ShortcutKey><span>Go To</span>
+            </button>
+            <button type="button" aria-keyshortcuts="Alt+K" onClick={()=>organization.current?.focus()}>
+              <ShortcutKey>Alt+K</ShortcutKey><span>Company</span>
             </button>
             <button type="button" aria-keyshortcuts="F3" onClick={()=>organization.current?.focus()}>
               <ShortcutKey>F3</ShortcutKey><span>Organization</span>
             </button>
+            <button type="button" aria-keyshortcuts="Control+G" onClick={()=>{setJumpMode("switch");setGoTo("");setJump(true);setFocus(0);}}>
+              <ShortcutKey>Ctrl+G</ShortcutKey><span>Switch To</span>
+            </button>
             {canOperate&&<button type="button" aria-keyshortcuts="F12" onClick={()=>setConfigureOpen(true)}>
               <ShortcutKey>F12</ShortcutKey><span>Configure</span>
             </button>}
+            {canOperate&&[
+              ["Alt+F9","Receive stock","receipt"],["Alt+F8","Issue to production","issue"],
+              ["Alt+F7","Transfer stock","transfer"],["Ctrl+F7","Physical count","count"],
+              ["Ctrl+F6","Return from job","job_return"],["Ctrl+F5","Return to supplier","supplier_return"],
+            ].map(([key,label,kind])=><button type="button" aria-keyshortcuts={key.replace("Ctrl+","Control+")} key={key} onClick={()=>openVoucher(kind)}>
+              <ShortcutKey>{key}</ShortcutKey><span>{label}</span>
+            </button>)}
+            <p className="inv-key-hint"><ShortcutKey>Tab / Shift+Tab</ShortcutKey> Focus controls · <ShortcutKey>Enter / Space</ShortcutKey> Activate buttons · <ShortcutKey>Enter</ShortcutKey> Next field · <ShortcutKey>Backspace</ShortcutKey> Previous field when empty · <ShortcutKey>Shift+Enter</ShortcutKey> New line in notes</p>
             <div className="inv-shortcut-list" ref={setShortcutSlot}/>
           </div>
         </details>
@@ -197,25 +282,41 @@ export function InventoryApp() {
     </InventoryShortcutSlot.Provider>
     <footer className="inv-command-bar">
       <button type="button" aria-keyshortcuts="Escape Control+Q" onClick={navigateBack}><ShortcutKey>Esc</ShortcutKey> {page?"Back":"Return to Factory"}</button>
-      <button type="button" aria-keyshortcuts="Alt+G" onClick={()=>{setJump(true);setFocus(0);}}><ShortcutKey>Alt+G</ShortcutKey> Navigate</button>
+      <button type="button" aria-keyshortcuts="Alt+G" onClick={()=>{setJumpMode("goto");setGoTo("");setJump(true);setFocus(0);}}><ShortcutKey>Alt+G</ShortcutKey> Go To</button>
+      <span className="inv-command-hint"><ShortcutKey>Tab / Shift+Tab</ShortcutKey> Focus · <ShortcutKey>Enter / Space</ShortcutKey> Activate · <ShortcutKey>Enter</ShortcutKey> Next field · <ShortcutKey>Backspace</ShortcutKey> Previous when empty</span>
     </footer>
-    {jump&&<dialog ref={jumpDialog} aria-label="Go To" className="inv-panel inv-jump"
+    {jump&&<dialog ref={jumpDialog} aria-label={jumpMode==="goto"?"Go To":"Switch To"} className="inv-panel inv-jump"
         onCancel={e=>{e.preventDefault();setJump(false);}}
         onKeyDown={e=>{
-          if(e.nativeEvent.isComposing||e.defaultPrevented||e.target!==switcher.current)return;
-          if(e.key==="ArrowDown"){e.preventDefault();setFocus(i=>Math.max(0,Math.min(i+1,choices.length-1)));}
-          if(e.key==="ArrowUp"){e.preventDefault();setFocus(i=>Math.max(i-1,0));}
+          if(e.nativeEvent.isComposing||e.defaultPrevented)return;
+          const input=e.target===switcher.current;
+          const option=e.target instanceof HTMLElement?e.target.closest<HTMLElement>("[role=option]"):null;
+          if(!input&&!option)return;
+          if(["ArrowDown","ArrowUp","Home","End","PageUp","PageDown"].includes(e.key)&&choices.length){
+            e.preventDefault();
+            const next=e.key==="Home"||e.key==="PageUp"?0:e.key==="End"||e.key==="PageDown"?choices.length-1:
+              Math.max(0,Math.min(focus+(e.key==="ArrowDown"?1:-1),choices.length-1));
+            setFocus(next);
+            if(option)requestAnimationFrame(()=>document.getElementById(`inv-destination-${next}`)?.focus());
+          }
           if(e.key==="Enter"&&choices[focus]){
             e.preventDefault();
             if(confirmInventoryLeave()){
-              router.push(choices[focus][0]);setJump(false);
+              if(jumpMode==="switch")router.replace(choices[focus][0]);else router.push(choices[focus][0]);
+              setJump(false);
             }
           }
         }}>
-        <div className="inv-heading"><h2>Go To</h2><button onClick={()=>setJump(false)}>Close</button></div>
-        <input ref={switcher} type="search" aria-label="Find an Inventory screen" value={goTo} placeholder="Find an Inventory screen" onChange={e=>{setGoTo(e.target.value);setFocus(0);}}/>
-        <p className="inv-key-hint"><ShortcutKey>↑ / ↓</ShortcutKey> Move <ShortcutKey>Enter</ShortcutKey> Open <ShortcutKey>Esc</ShortcutKey> Close</p>
-        <nav>{choices.map(([url,label],i)=><Link key={url} className={focus===i?"inv-highlight":undefined} href={url} onClick={()=>setJump(false)}>{label}</Link>)}</nav>
+        <div className="inv-heading"><h2>{jumpMode==="goto"?"Go To":"Switch To"}</h2><button onClick={()=>setJump(false)}>Close</button></div>
+        <input ref={switcher} type="search" aria-label="Find an Inventory screen" aria-activedescendant={choices[focus]?`inv-destination-${focus}`:undefined} aria-controls="inv-destinations" value={goTo} placeholder="Find an Inventory screen" onChange={e=>{setGoTo(e.target.value);setFocus(0);}}/>
+        <p className="inv-key-hint"><ShortcutKey>↑ / ↓</ShortcutKey> Move <ShortcutKey>Enter</ShortcutKey> {jumpMode==="goto"?"Open":"Switch"} <ShortcutKey>Esc</ShortcutKey> Close</p>
+        <nav id="inv-destinations" role="listbox" aria-label="Inventory destinations">{choices.map(([url,label],i)=><Link id={`inv-destination-${i}`} role="option" tabIndex={focus===i?0:-1} aria-selected={focus===i} key={url} className={focus===i?"inv-highlight":undefined} href={url} onFocus={()=>setFocus(i)} onClick={e=>{
+          e.preventDefault();
+          if(confirmInventoryLeave()){
+            if(jumpMode==="switch")router.replace(url);else router.push(url);
+            setJump(false);
+          }
+        }}>{label}</Link>)}</nav>
     </dialog>}
     {configureOpen&&<dialog ref={configureDialog} className="inv-configure-dialog" aria-label="Configure Inventory"
       onCancel={event=>{event.preventDefault();if(confirmInventoryLeave(configureDialog.current??document))setConfigureOpen(false);}}>
@@ -235,11 +336,11 @@ function Gateway({org}:{org:string}){
  return <>
   <WorksheetHeading title="Gateway of Inventory"/>
   <div className="inv-gateway-workspace">
-   <InventoryMenu label="Inventory Gateway menu" groups={[
+   <InventoryMenu label="Inventory Gateway menu" autoFocus groups={[
     {label:"Masters",entries:[
       {label:"Inventory masters",href:href(org,"masters")},
     ]},
-    {label:"Transactions",entries:[
+    {label:"Vouchers",entries:[
       {label:"Receive stock",href:href(org,"transactions/new",{kind:"receipt"})},
       {label:"Issue to production",href:href(org,"transactions/new",{kind:"issue"})},
       {label:"Stock journal",href:href(org,"transactions/new",{kind:"transfer"})},
@@ -252,16 +353,18 @@ function Gateway({org}:{org:string}){
       {label:"Material costs",href:href(org,"reports",{source:"costs"})},
       {label:"Report builder",href:href(org,"reports",{source:"stock",view:"builder"})},
     ]},
-    {label:"Configuration",entries:[
+    {label:"Utilities",entries:[
       {label:"Configure Inventory",href:href(org,"configure")},
     ]},
    ]}/>
    <div className="inv-gateway-context">
-    <section className="inv-panel"><h2>Recent drafts {gateway.data?.draft_count??""}</h2><ErrorText>{gateway.error}</ErrorText>
-     <nav>{gateway.data?.drafts?.slice(0,6).map(v=><Link key={v.id} href={href(org,"transactions/"+v.id)}>{movementNames[v.kind]} · {v.reference||"Draft"}</Link>)}</nav>
+    <section className="inv-panel"><ErrorText>{gateway.error}</ErrorText>
+     {!!gateway.data?.drafts?.length&&<InventoryMenu label="Recent voucher drafts" groups={[{label:`Recent drafts ${gateway.data.draft_count??""}`,entries:gateway.data.drafts.slice(0,6).map(v=>({
+       label:`${movementNames[v.kind]} · ${v.reference||"Draft"}`,href:href(org,"transactions/"+v.id),
+     }))}]}/>}
      {!gateway.data&&!gateway.error&&<p role="status">Loading drafts…</p>}
-     {gateway.data?.draft_count===0&&<p>No open drafts.</p>}</section>
-    {!!reports.data?.some(r=>r.pinned)&&<section className="inv-panel"><h2>Pinned reports</h2><nav>{reports.data.filter(r=>r.pinned).map(r=><Link key={r.id} href={href(org,"reports/"+r.id)}>{r.name}</Link>)}</nav></section>}
+     {gateway.data?.draft_count===0&&<h2>Recent drafts · none</h2>}</section>
+    {!!reports.data?.some(r=>r.pinned)&&<section className="inv-panel"><InventoryMenu label="Pinned reports" groups={[{label:"Pinned reports",entries:reports.data.filter(r=>r.pinned).map(r=>({label:r.name,href:href(org,"reports/"+r.id)}))}]}/></section>}
    </div>
   </div>
  </>;

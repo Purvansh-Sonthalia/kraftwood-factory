@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, inv, inventoryRequest } from "@/lib/inventory/client";
 import { canConvert, catalog, defaultReport, fieldLabel, isNumeric, isReportDisplayField, reportSchema, resolvePeriod, sourceLabels, sources, validateReport, type Report, type ReportFields, type ReportResult, type Source } from "@/lib/inventory/report";
 import { ErrorText, Field, href, InventoryCheck, useRead, WorksheetHeading } from "./shared";
-import { InventoryShortcuts, ShortcutKey } from "./shortcuts";
+import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
 
 type Saved = {id:string;name:string;shared:boolean;pinned:boolean;version:number;definition:Report};
 type Definition = Report & { title?:string };
@@ -185,7 +185,7 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
   const next={...report,drillFilters:report.drillFilters.filter(f=>isReportDisplayField(f.field))};
   setReport(next);apply(next);setOffset(0);
  }
- return <>
+ return <div className="inv-report-editor" onKeyDown={advanceInventoryForm}>
   <InventoryShortcuts commands={[
     {keys:["F2","Alt+F2"],label:"Period",run:()=>reportPeriod.current?.focus()},
     ...(expanded?[{keys:["Alt+C"],label:"Add report column",run:()=>addColumn.current?.focus()}]:[]),
@@ -217,7 +217,7 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    {report.source==="activity"&&["actor","action"].map(field=><Field key={field} label={label(field)}>
     <input type="search" value={report.drillFilters.find(f=>f.field===field)?.value??""} onChange={e=>activityFilter(field,e.target.value)}/>
    </Field>)}
-   <button className="inv-primary" onClick={run}>Run report <ShortcutKey>Ctrl+A</ShortcutKey></button>
+   <button aria-keyshortcuts="Control+A" className="inv-primary" onClick={run}>Run report <ShortcutKey>Ctrl+A</ShortcutKey></button>
   </section>
   {report.drillFilters.some(f=>!isReportDisplayField(f.field))&&<p className="inv-muted">{report.source==="activity"?"Showing activity for the selected record.":"Showing records linked from another Inventory screen."} <button onClick={clearLinkedScope}>Clear linked filter</button></p>}
   {expanded&&<section className="inv-panel inv-stack">
@@ -371,5 +371,5 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    <div className="inv-heading"><h2>PDF preview</h2><button type="button" onClick={()=>setPdfPreview("")}>Close</button></div>
    <iframe title="Report PDF" src={pdfPreview} tabIndex={-1}/>
   </dialog>}
- </>;
+ </div>;
 }
