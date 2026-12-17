@@ -329,7 +329,7 @@ function StockQuery({org,variant}:{org:string;variant:string}) {
   const run=async()=>{
     try {
       const response=await inventoryRequest("/api/inventory/report",{org,report:{source:"layers",
-        columns:["location","lot","date","quantity","amount"].map(field=>({field})),filters:[{field:"variant_id",op:"eq",value:variant}]}});
+        columns:["location","lot","date","quantity","amount"].map(field=>({field})),drillFilters:[{field:"variant_id",op:"eq",value:variant}]}});
       if(active)setData(await response.json());
     } catch(error){if(active)setData({rows:[],error:errorMessage(error)});}
   };

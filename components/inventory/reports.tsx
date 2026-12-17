@@ -5,21 +5,23 @@ import { Capacitor } from "@capacitor/core";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, inv, inventoryRequest } from "@/lib/inventory/client";
-import { canConvert, catalog, defaultReport, fieldLabel, isNumeric, reportSchema, resolvePeriod, sourceLabels, sources, validateReport, type Report, type ReportFields, type ReportResult, type Source } from "@/lib/inventory/report";
+import { canConvert, catalog, defaultReport, fieldLabel, isNumeric, isReportDisplayField, reportSchema, resolvePeriod, sourceLabels, sources, validateReport, type Report, type ReportFields, type ReportResult, type Source } from "@/lib/inventory/report";
 import { ErrorText, Field, href, InventoryCheck, useRead, WorksheetHeading } from "./shared";
 import { InventoryShortcuts, ShortcutKey } from "./shortcuts";
 
 type Saved = {id:string;name:string;shared:boolean;pinned:boolean;version:number;definition:Report};
 type Definition = Report & { title?:string };
 const operations = ["contains","eq","neq","gte","lte","gt","lt","empty","in"] as const;
-const operatorField=(field:string)=>field!=="id"&&!field.endsWith("_id")&&field!=="before_data"&&field!=="after_data";
 function readableReport(definition:Report):Report{
- const filters=definition.filters.filter(f=>operatorField(f.field));
- const filterGroups=definition.filterGroups.map(group=>({...group,filters:group.filters.filter(f=>operatorField(f.field))})).filter(group=>group.filters.length>0);
- const columns=definition.columns.filter(column=>operatorField(column.field));
+ const filters=definition.filters.filter(f=>isReportDisplayField(f.field));
+ const scopedFilters=definition.filters.filter(f=>!isReportDisplayField(f.field));
+ const filterGroups=definition.filterGroups.map(group=>({...group,filters:group.filters.filter(f=>isReportDisplayField(f.field))})).filter(group=>group.filters.length>0);
+ const columns=definition.columns.filter(column=>isReportDisplayField(column.field));
+ const drillFilters=definition.filterMode==="all"&&definition.drillFilters.length+scopedFilters.length<=6
+  ?[...definition.drillFilters,...scopedFilters]:definition.drillFilters;
  return {...definition,columns:columns.length?columns:defaultReport(definition.source).columns,
-  groupBy:definition.groupBy.filter(operatorField),filters,filterGroups,totalFilters:definition.totalFilters.filter(f=>operatorField(f.field)),
-  sortBy:definition.sortBy&&operatorField(definition.sortBy)?definition.sortBy:undefined};
+  groupBy:definition.groupBy.filter(isReportDisplayField),filters,filterGroups,drillFilters,totalFilters:definition.totalFilters.filter(f=>isReportDisplayField(f.field)),
+  sortBy:definition.sortBy&&isReportDisplayField(definition.sortBy)?definition.sortBy:undefined};
 }
 export async function saveDownload(blob: Blob,filename: string) {
   filename=filename.replace(/[\\/\u0000-\u001f]/g,"_");
@@ -67,10 +69,10 @@ function initialReport(source:Source,entry?:Saved,site?:string|null,item?:string
     definition.filters.push({field:"quantity",op:"gt",value:"0"},{field:"recent_usage",op:"eq",value:"0"});
   }
   if(source==="costs"){
-    if(site)definition.filters.push({field:"site_id",op:"eq",value:site});
-    if(item)definition.filters.push({field:"item_id",op:"eq",value:item});
+    if(site)definition.drillFilters.push({field:"site_id",op:"eq",value:site});
+    if(item)definition.drillFilters.push({field:"item_id",op:"eq",value:item});
   }
-  if(voucher&&catalog[source].includes("voucher_id"))definition.filters.push({field:"voucher_id",op:"eq",value:voucher});
+  if(voucher&&catalog[source].includes("voucher_id"))definition.drillFilters.push({field:"voucher_id",op:"eq",value:voucher});
   if(entity&&source==="activity")definition.drillFilters.push({field:"entity_id",op:"eq",value:entity});
   return definition;
 }
@@ -104,7 +106,7 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
  const summary=useMemo(()=>JSON.stringify(applied),[applied]);
  const inventoryFields=useMemo(()=>{
   const base=catalog[report.source];
-  const readable=base.filter(operatorField);
+  const readable=base.filter(isReportDisplayField);
   return base.includes("variant_id")?[...readable,"length","width","thickness","grade","finish",...Object.keys(fields)]:readable;
  },[report.source,fields]);
  const label=(key:string)=>fields[key]?.label??fieldLabel(key);
@@ -179,6 +181,10 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
   if(value)filters.push({field,op:"contains",value});
   setReport({...report,drillFilters:filters});
  }
+ function clearLinkedScope(){
+  const next={...report,drillFilters:report.drillFilters.filter(f=>isReportDisplayField(f.field))};
+  setReport(next);apply(next);setOffset(0);
+ }
  return <>
   <InventoryShortcuts commands={[
     {keys:["F2","Alt+F2"],label:"Period",run:()=>reportPeriod.current?.focus()},
@@ -213,7 +219,7 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
    </Field>)}
    <button className="inv-primary" onClick={run}>Run report <ShortcutKey>Ctrl+A</ShortcutKey></button>
   </section>
-  {report.source==="activity"&&report.drillFilters.some(f=>f.field==="entity_id")&&<p className="inv-muted">Showing activity for the selected record. <button onClick={()=>activityFilter("entity_id","")}>Clear record filter</button></p>}
+  {report.drillFilters.some(f=>!isReportDisplayField(f.field))&&<p className="inv-muted">{report.source==="activity"?"Showing activity for the selected record.":"Showing records linked from another Inventory screen."} <button onClick={clearLinkedScope}>Clear linked filter</button></p>}
   {expanded&&<section className="inv-panel inv-stack">
    <div className="inv-fields">
     <Field label="Title"><input ref={configureTitle} value={title} onChange={e=>setTitle(e.target.value)}/></Field>

@@ -35,6 +35,7 @@ const quantities = new Set(["quantity","available","opening_quantity","inward","
 const money = new Set(["amount","supplier_amount"]);
 const rates = new Set(["rate","supplier_rate","closing_rate"]);
 export type ReportFields = Record<string,{label:string;type:string}>;
+export const isReportDisplayField = (field:string) => field!=="id"&&!field.endsWith("_id")&&field!=="before_data"&&field!=="after_data";
 const measured = new Set(["length","width","thickness"]);
 export const isNumeric = (field: string, fields:ReportFields={}) => numeric.has(field) || measured.has(field) || ["number","measurement"].includes(fields[field]?.type);
 export const canConvert = (source:Source,field:string) => catalog[source].includes("variant_id") && field!=="entered_quantity" && (quantities.has(field)||field==="rate");
@@ -128,6 +129,8 @@ function groupFilter(row:Fact,key:string):Report["filters"][number]{
 
 export function validateReport(input: unknown, fields:ReportFields={}) {
   const report = reportSchema.parse(input);
+  if(report.columns.some(column=>!isReportDisplayField(column.field))||report.groupBy.some(key=>!isReportDisplayField(key)))
+    throw new Error("Internal record IDs and audit data cannot be displayed in reports.");
   const raw = new Set([...catalog[report.source], "month", ...(catalog[report.source].includes("variant_id") ? ["length","width","thickness","grade","finish"] : [])]);
   const rawAllowed = (id: string) => raw.has(id) || (raw.has("variant_id") && /^attribute:[a-f0-9-]{36}$/.test(id));
   for (const name of [...report.columns.map((c) => c.field), ...report.groupBy, ...report.filters.map((f) => f.field), ...report.drillFilters.map(f=>f.field),
