@@ -82,6 +82,11 @@ export function Sheet({
   );
 }
 const imageCache = new Map<string, Promise<{ url: string; pages: number }>>();
+export function clearImageCache() {
+  for (const pending of imageCache.values())
+    void pending.then(({ url }) => URL.revokeObjectURL(url), () => undefined);
+  imageCache.clear();
+}
 function cachedImage(org: string, id: string, page = 1, thumb = true, original = false, recycle = false) {
   const key = `${org}:${id}:${page}:${recycle ? "recycle" : original ? "original" : thumb ? "thumb" : "page"}`;
   const found = imageCache.get(key);

@@ -131,22 +131,27 @@ export async function POST(req: Request) {
       const { data, error } = await client.rpc("factory_recycle_preview", { org, target });
       if (error || !data?.file) return new Response("Recycle bin attachment unavailable.", { status: 403 });
       const page_no = Number(query.get("page") || 1);
-      const object = await bucket.download(org + "/" + data.file);
-      if (!object.data) return new Response("Original unavailable.", { status: 404 });
+      if (!Number.isInteger(page_no) || page_no < 1 || page_no > 100)
+        return new Response("Invalid page.", { status: 400 });
       let bytes: Buffer;
       let pages = Number(data.pages) || 1;
       if (data.mime === "application/pdf") {
         if (data.pages) {
+          if (page_no > pages) return new Response("PDF page unavailable.", { status: 404 });
           const page = await bucket.download(org + "/" + data.file + "/preview/" + page_no + ".jpg");
           if (!page.data) return new Response("PDF page unavailable.", { status: 404 });
           bytes = Buffer.from(await page.data.arrayBuffer());
         } else {
+          const object = await bucket.download(org + "/" + data.file);
+          if (!object.data) return new Response("Original unavailable.", { status: 404 });
           const rendered = await render(Buffer.from(await object.data.arrayBuffer()), page_no);
           bytes = rendered.data;
           pages = rendered.pages;
         }
       } else {
         if (page_no !== 1) return new Response("Invalid page.", { status: 400 });
+        const object = await bucket.download(org + "/" + data.file);
+        if (!object.data) return new Response("Original unavailable.", { status: 404 });
         bytes = Buffer.from(await object.data.arrayBuffer());
       }
       const rendered = data.mime === "application/pdf" && query.has("thumb")

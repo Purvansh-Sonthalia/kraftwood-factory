@@ -27,6 +27,7 @@ import {
   EditorForm,
   Viewer,
   Thumbnail,
+  clearImageCache,
   type Editor,
 } from "@/components/factory-editor";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -63,6 +64,7 @@ function Access() {
   const inventoryDesktop = useInventoryDesktop();
   const { user, signOut } = useAuth();
   const previous = useRef<Org[]>([]);
+  const previousUser = useRef<string | undefined>(undefined);
   const query = useSearchParams();
   const router = useRouter();
   const [orgs, setOrgs] = useState<Org[]>([]),
@@ -80,6 +82,7 @@ function Access() {
           !allowed.some((o) => o.id === old.id && o.role === old.role)
         ) {
           void clearLocal("factory:" + user?.id + ":" + old.id);
+          clearImageCache();
         }
       }
       previous.current = allowed;
@@ -96,6 +99,10 @@ function Access() {
       setInventory([]);
     }
   }, [user,inventoryDesktop]);
+  useEffect(() => {
+    if (previousUser.current !== user?.id) clearImageCache();
+    previousUser.current = user?.id;
+  }, [user?.id]);
   useEffect(() => {
     const offline = () => {
       setOrgs((old) => old.filter((o) => o.role !== "supervisor"));
@@ -299,18 +306,19 @@ function Factory({
       }
       const routes: Record<string,string> = {
         Dashboard: "Dashboard Summary", Worksites: "Site Directory",
-        "Statuses/Priorities": "Configuration", "Factory Access": "Access roster", Settings: "Access roster",
+        "Statuses/Priorities": "Configuration", "Factory Access": "Access roster", Settings: "Access roster", "Recycle Bin": "Work context",
       };
       const rpcPage = routes[page] ?? page;
       const cached = useCached && navigator.onLine ? pageCache.current.get(key) : undefined;
       const fresh = cached && Date.now() - cached.loadedAt < PAGE_CACHE_LIFETIME;
-      const snapshot = fresh ? cached.snapshot : filters
-        ? await rpc<Snapshot>("work_item_list", { org: org.id, ...filters })
-        : page === "Factory Access" ? await rpc<Snapshot>("access_roster", { org: org.id })
-        : await rpc<Snapshot>("read", { org: org.id, page: rpcPage, target: id });
-      const recycleData = page === "Recycle Bin" && manager
-        ? await rpc<RecycleBin>("recycle_bin", { org: org.id })
-        : { sites: [], items: [], attachments: [] };
+      const snapshotRequest = fresh ? Promise.resolve(cached.snapshot) : filters
+        ? rpc<Snapshot>("work_item_list", { org: org.id, ...filters })
+        : page === "Factory Access" ? rpc<Snapshot>("access_roster", { org: org.id })
+        : rpc<Snapshot>("read", { org: org.id, page: rpcPage, target: id });
+      const recycleRequest = page === "Recycle Bin" && manager
+        ? rpc<RecycleBin>("recycle_bin", { org: org.id })
+        : Promise.resolve<RecycleBin>({ sites: [], items: [], attachments: [] });
+      const [snapshot, recycleData] = await Promise.all([snapshotRequest, recycleRequest]);
       if (num !== seq.current) return;
       if (!fresh) {
         if (pageCache.current.size >= 12) {
