@@ -2,7 +2,7 @@
 
 **For approval · 14 December 2026 · No implementation authorized yet**
 
-Factory shares the organization, accounts and worksites in Kraftwood Attendance. It owns production data and has its own supervisor allowlist. The first release includes the full owner/admin workflow, read-only supervisor access, web and mobile. Materials and final builds are database reservations only.
+Factory shares the organization, accounts and worksites in Kraftwood Attendance. It owns production data and has its own supervisor allowlist. The first release includes the full owner/admin workflow, read-only supervisor access, web and mobile. Materials remain reserved. Work items support a separate final product photo gallery.
 
 ## 1. Access and worksite discovery
 
@@ -32,7 +32,7 @@ Use Attendance's app shell, theme tokens, typography, spacing, form controls, al
 
 **Item card.** Show name, quantity and a compact finished/total indicator or single status. Show site in flat lists. Only flag urgent/high priority and approaching/overdue dates. Tap for dimensions, notes, full status breakdown, dates and files. Avoid horizontal scrolling or a row of action buttons.
 
-**Create/edit.** Name is the only required input. Trim and reject whitespace-only names. Allow duplicates. Blank quantity becomes 1, reject zero, negatives, decimals and invalid values. Keep an unrestricted multiline dimensions field, optional notes and an Add diagram control. Tuck optional target date and priority (Normal by default, High, Urgent) under More details. Display a single sticky Save action above keyboard and safe area. Use internal UUIDs only. No materials or final build controls.
+**Create/edit.** Name is the only required input. Trim and reject whitespace-only names. Allow duplicates. Blank quantity becomes 1, reject zero, negatives, decimals and invalid values. Keep an unrestricted multiline dimensions field, optional notes and an Add diagram control. Tuck optional target date and priority (Normal by default, High, Urgent) under More details. Display a single sticky Save action above keyboard and safe area. Use internal UUIDs only. Allow camera and file uploads for final product photos.
 
 **Item detail.** Make Update status the primary manager action. Put Edit, Duplicate, Move and Move to recycle bin in an overflow menu, with Move low in the list. Confirm destination and effects. Move preserves progress and attachments. Duplicate opens a prefilled form with editable quantity, name, notes and dimensions, optional diagram copies and fresh default progress. Proposed defaults clear the deadline and reset priority. Give copied attachments independent captions and removal history.
 
@@ -71,7 +71,7 @@ Use new forward migrations in the parent repo's `supabase/migrations` after the 
 | factory_item_sites | organization_id, item_id, worksite_id, first_linked_at/by. Unique triple with restrictive worksite FK. Append on create and first move to each destination. Audit tracks repeated moves. |
 | factory_item_status_quantities | organization_id, item_id, status_id, units integer ≥ 0. Unique triple. Retain zero balances. Deferred constraint triggers enforce sum = item quantity at commit and valid live destinations. |
 | factory_files | id, organization_id, immutable object_key, original_name, verified_type, byte_size, checksum, upload_state, created_at/by, verified_at. Unique object key. Keep failed/pending records isolated from visible files. |
-| factory_item_attachments | id, organization_id, item_id, file_id, kind (diagram or final_build), caption, sort_order, replaces_id, removed_at/by. Same-org links. Final build permits multiple images only and has no exposed operations yet. |
+| factory_item_attachments | id, organization_id, item_id, file_id, kind (diagram or final_build), caption, sort_order, replaces_id, removed_at/by. Same-org links. Final product photos allow up to 20 images per item, separate from the diagram limit. Duplicates inherit diagrams only. |
 | factory_work_item_materials | id, organization_id, item_id, future inventory_material_id UUID, unit, estimated_quantity numeric, actual_quantity numeric, notes. Nullable nonnegative quantities. No writes until inventory adds a scoped FK, units and stock transaction rules. |
 | factory_events | id, organization_id, occurred_at, actor_id, actor_snapshot, role, action, entity_type/id, site_id, item_id, before_data, after_data, source, request_id, view_session_id, outcome. Append-only, immutable historical IDs. |
 | factory_requests | organization_id, actor_id, request_id, operation, payload_hash, result_reference, completed_at. Unique organization + actor + request for safe mobile retries. Reauthorize before replay. |
@@ -104,7 +104,7 @@ All names below are proposed. Prefix public RPC names with `factory_`. Derive ac
 | set_all_status, move_status_units | Item, destination, optional source and units for partial moves. Record complete before/after breakdown and reason if supplied. |
 | list_statuses, save_status, reorder_statuses, set_default_status, preview_retirement, retire_status | Definition, ordered IDs, default, affected counts, replacement and confirmation. Recheck impact under lock. |
 | list_bin, trash_item, restore_item, archive_items | Manager-only lifecycle transitions. Archive exact confirmed IDs and versions, including clear-bin operations. |
-| begin_upload, finalize_upload, edit_attachment, remove_attachment | Reserve scoped immutable key, verify upload through trusted server, attach/replace under item lock, caption/order changes and logical removal. Only diagram kind in v1. |
+| begin_upload, finalize_upload, edit_attachment, remove_attachment | Reserve scoped immutable key, verify upload through trusted server, attach/replace under item lock, caption/order changes and logical removal. Supports diagrams and final product photos. |
 | list_activity, private.factory_append_event, private.factory_audit_change | Paginated manager history and trusted append/trigger helpers. Never expose raw audit writes. |
 | private.factory_seed_statuses, factory_validate_totals, factory_reconcile_statuses, factory_track_site, factory_membership_changed, factory_request_once | Trigger and transaction helpers for seeding, invariants, replacement chains, historical site links, grants and duplicate requests. |
 | Server file and access endpoints | Check session, entitlement and current attachment linkage, render previews, log deliveries/failures and return private no-store responses. Server-only object credentials. No public bucket or direct client object reads. |

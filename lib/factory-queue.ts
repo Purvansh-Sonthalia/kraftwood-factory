@@ -1,9 +1,11 @@
+import type { PendingFile, AttachmentKind } from "@/lib/factory";
 import { getSupabaseClient } from "./supabase/client";
 import { media, write, rpc, message, type Snapshot } from "./factory";
 type Upload = {
   scope: string;
   id: string;
   file: File;
+  kind?: AttachmentKind;
   replaces?: string;
   caption?: string;
   request: ReturnType<typeof crypto.randomUUID>;
@@ -34,16 +36,17 @@ async function queue<T>(action: (store: IDBObjectStore) => IDBRequest<T>) {
 export async function enqueue(
   scope: string,
   id: string,
-  files: File[],
+  files: PendingFile[],
   replaces?: string,
   caption?: string,
 ) {
-  for (const file of files)
+  for (const { file, kind } of files)
     await queue((s) =>
       s.put({
         scope,
         id,
         file,
+        kind,
         replaces,
         caption,
         request: crypto.randomUUID(),
@@ -160,6 +163,7 @@ async function flushPending(
           ...job.uploaded,
           id: job.id,
           name: job.file.name,
+          kind: job.kind ?? "diagram",
           replaces: job.replaces,
           caption: job.caption,
           version: job.version ?? versions[job.id],

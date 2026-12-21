@@ -15,7 +15,7 @@ async function captureViaCameraPlugin(): Promise<Blob> {
       permissions: ["camera"],
     });
     if (requested.camera !== "granted") {
-      throw new Error("Camera permission is required to take diagram photos.");
+      throw new Error("Camera permission is required to take photos.");
     }
   }
   const photo = await Camera.getPhoto({

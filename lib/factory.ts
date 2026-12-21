@@ -28,8 +28,13 @@ export type Status = {
   finished: boolean;
   is_default: boolean;
 };
+export const attachmentLabels = { diagram: "Diagrams", final_build: "Photos of Item" };
+export type AttachmentKind = keyof typeof attachmentLabels;
+export type PendingFile = { file: File; kind: AttachmentKind };
 export type Diagram = {
+  kind?: AttachmentKind;
   id: string;
+  created_at?: string;
   name: string;
   mime: string;
   caption: string;

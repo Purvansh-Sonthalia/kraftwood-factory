@@ -9,6 +9,7 @@ import {
   type Site,
   type Snapshot,
   type Diagram,
+  attachmentLabels, type AttachmentKind, type PendingFile,
   message,
   media,
 } from "@/lib/factory";
@@ -23,6 +24,7 @@ export type Editor = {
   status?: Status;
   priority?: Priority;
   file?: Diagram;
+  kind?: AttachmentKind;
 };
 const titles: Record<string, string> = {
   create: "Add work item",
@@ -35,7 +37,7 @@ const titles: Record<string, string> = {
   priority: "Priority",
   retire_priority: "Remove priority",
   supervisor: "Create supervisor",
-  attach: "Add diagrams",
+  attach: "Add files",
   caption: "Edit caption",
 };
 export function Sheet({
@@ -79,6 +81,29 @@ export function Sheet({
     </dialog>
   );
 }
+const imageCache = new Map<string, Promise<{ url: string; pages: number }>>();
+function cachedImage(org: string, id: string, page = 1, thumb = true, original = false) {
+  const key = `${org}:${id}:${page}:${original ? "original" : thumb ? "thumb" : "page"}`;
+  const found = imageCache.get(key);
+  if (found) {
+    imageCache.delete(key);
+    imageCache.set(key, found);
+    return found;
+  }
+  const request = media({ org, id, ...(original ? { download: "1" } : { page: String(page), ...(thumb ? { thumb: "1" } : {}) }) })
+    .then(async response => ({
+      url: URL.createObjectURL(await response.blob()),
+      pages: Number(response.headers.get("X-Pages")) || 1,
+    }));
+  imageCache.set(key, request);
+  while (imageCache.size > 120) {
+    const [oldestKey, oldest] = imageCache.entries().next().value!;
+    imageCache.delete(oldestKey);
+    void oldest.then(result => URL.revokeObjectURL(result.url), () => undefined);
+  }
+  void request.catch(() => { if (imageCache.get(key) === request) imageCache.delete(key); });
+  return request;
+}
 export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
   const [url, setUrl] = useState("");
   const ref = useRef<HTMLSpanElement>(null);
@@ -88,11 +113,10 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();
-      media({ org, id: file.id, thumb: "1" })
-        .then((r) => r.blob())
-        .then((blob) => {
+      cachedImage(org, file.id, 1, true, file.mime !== "application/pdf")
+        .then(({ url }) => {
           if (active) {
-            link = URL.createObjectURL(blob);
+            link = url;
             setUrl(link);
           }
         })
@@ -102,9 +126,8 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
     return () => {
       active = false;
       observer.disconnect();
-      if (link) URL.revokeObjectURL(link);
     };
-  }, [org, file.id]);
+  }, [org, file.id, file.mime]);
   return (
     <span
       ref={ref}
@@ -135,21 +158,14 @@ export function Viewer({ org, file, files, select, close }: {
   const pdfs = files.filter((entry) => entry.mime === "application/pdf");
   useEffect(() => { viewer.current?.focus(); }, []);
   useEffect(() => {
-    let link: string | undefined;
-    const controller = new AbortController();
-    media({ org, id: file.id, page: String(page) }, controller.signal).then(async (response) => {
-      const blob = await response.blob();
-      if (controller.signal.aborted) return;
-      link = URL.createObjectURL(blob);
-      setPreview({ key: requestKey, url: link, pages: Number(response.headers.get("X-Pages")) || 1 });
+    let active = true;
+    cachedImage(org, file.id, page, false, file.mime !== "application/pdf").then(({ url, pages }) => {
+      if (active) setPreview({ key: requestKey, url, pages });
     }).catch((e) => {
-      if (!controller.signal.aborted) setPreview({ key: requestKey, error: message(e) });
+      if (active) setPreview({ key: requestKey, error: message(e) });
     });
-    return () => {
-      controller.abort();
-      if (link) URL.revokeObjectURL(link);
-    };
-  }, [org, file.id, page, requestKey]);
+    return () => { active = false; };
+  }, [org, file.id, file.mime, page, requestKey]);
   function choose(entry?: Diagram) {
     if (!entry) return;
     setSelection({ attachment: entry.id, page: 1, zoom: 1 });
@@ -198,7 +214,7 @@ export function Viewer({ org, file, files, select, close }: {
     }
   }
   return (
-    <Sheet title={file.caption || file.name} close={close}>
+    <Sheet title={file.caption || attachmentLabels[file.kind ?? "diagram"]} close={close}>
       <div className="diagram-viewer" ref={viewer} onKeyDown={(e) => {
         if (e.altKey || e.ctrlKey || e.metaKey) return;
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -219,12 +235,12 @@ export function Viewer({ org, file, files, select, close }: {
         </div>
         {downloadError && <p role="alert">{downloadError}</p>}
         {documents && <div className="document-list">{pdfs.map((entry) =>
-          <button onClick={() => choose(entry)} key={entry.id}>{entry.caption || entry.name}</button>
+          <button onClick={() => choose(entry)} key={entry.id}>{entry.caption || "PDF document"}</button>
         )}</div>}
         <div className="preview" aria-busy={!image}>
           {image?.url ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img alt={file.caption || file.name} draggable={false} src={image.url}
+            <img alt={file.caption || "Attachment preview"} draggable={false} src={image.url}
               style={{ width: zoom * 100 + "%", maxWidth: "none" }} />
           ) : image?.error ? <p role="alert">{image.error}</p> : <p>Loading preview…</p>}
         </div>
@@ -328,7 +344,7 @@ export function EditorForm({
   notice: string;
   usernames: string[];
   data: Snapshot;
-  save: (op: string, d: Fields, files: File[], again: boolean) => void;
+  save: (op: string, d: Fields, files: PendingFile[], again: boolean) => void;
   close: () => void;
   busy: boolean;
   error: string;
@@ -355,30 +371,36 @@ export function EditorForm({
   const [source, setSource] = useState("");
   const [destination, setDestination] = useState("");
   const [moving, setMoving] = useState(1);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<PendingFile[]>([]);
   const [warning, warn] = useState("");
   const [dirty, setDirty] = useState(false);
   const balances = Object.keys(item?.balances ?? {});
-  const remaining = file
-    ? 1
-    : 20 - (item?.files?.length || 0);
+  const selectedKind = file?.kind ?? editor.kind ?? "diagram";
+  const groups = editing ? Object.keys(attachmentLabels) as AttachmentKind[] : [selectedKind];
+  const existing = (kind: AttachmentKind) => item?.files?.filter(f => (f.kind ?? "diagram") === kind) ?? [];
+  const capacity = (kind: AttachmentKind) => file ? 1 : 20 - existing(kind).length;
   const reduction =
     op === "edit" ? (item?.quantity || 0) - Number(qty || 1) : 0;
-  function add(list: File[]) {
+  function add(kind: AttachmentKind, list: File[]) {
+    const remaining = capacity(kind) - files.filter(f => f.kind === kind).length;
+    if (kind === "final_build" && list.some(f => !/^(image\/(jpe?g|png|webp|heic|heif))$/i.test(f.type) && (f.type || !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)))) {
+      warn("Choose JPEG, PNG, WebP or HEIC photos.");
+      return;
+    }
     if (
-      list.length + files.length > remaining ||
+      list.length > remaining ||
       list.some((f) => f.size > 26214400)
     ) {
-      warn("Up to " + remaining + " diagrams, 25 MB each.");
+      warn("Up to " + remaining + " files, 25 MB each.");
       return;
     }
     warn("");
     setDirty(true);
-    setFiles((old) => [...old, ...list]);
+    setFiles((old) => [...old, ...list.map(file => ({ file, kind }))]);
   }
   const camera = useRef<AbortController | null>(null);
   useEffect(() => () => camera.current?.abort(), []);
-  async function capture() {
+  async function capture(kind: AttachmentKind) {
     if (camera.current) return;
     const controller = new AbortController();
     camera.current = controller;
@@ -386,7 +408,7 @@ export function EditorForm({
     try {
       const photo = await captureDiagramPhoto(controller.signal);
       if (!controller.signal.aborted)
-        add([
+        add(kind, [
           new File(
             [photo],
             "Camera-" +
@@ -476,7 +498,7 @@ export function EditorForm({
   ));
   return (
     <Sheet
-      title={op === "attach" && file ? "Replace diagram" : titles[op]}
+      title={op === "attach" ? (file ? (selectedKind === "diagram" ? "Replace diagram" : "Replace photo of item") : "Add " + attachmentLabels[selectedKind]) : titles[op]}
       close={() => {
         if (
           !busy &&
@@ -613,13 +635,16 @@ export function EditorForm({
             </label>
           </>
         )}
-        {(editing || op === "attach") && (
-          <fieldset>
+        {(editing || op === "attach") && groups.map(kind => {
+          const saved = existing(kind);
+          const pending = files.filter(f => f.kind === kind);
+          const remaining = capacity(kind);
+          return <fieldset key={kind}>
             <legend>
-              Diagrams · {(editing ? item?.files?.length ?? 0 : 0) + files.length}/{editing ? 20 : remaining}
+              {attachmentLabels[kind]} · {file ? pending.length : saved.length + pending.length}/{file ? 1 : 20}
             </legend>
-            {editing && !!item?.files?.length && <ul className="editor-diagrams">
-              {item.files.map((entry) => <li key={entry.id}>{entry.caption || entry.name}</li>)}
+            {editing && !!saved.length && <ul className="editor-diagrams">
+              {saved.filter(entry => entry.caption).map((entry) => <li key={entry.id}>{entry.caption}</li>)}
             </ul>}
             <div className="bar">
               <label className="control">
@@ -628,35 +653,36 @@ export function EditorForm({
                   hidden
                   type="file"
                   multiple={remaining > 1}
-                  disabled={busy || files.length >= remaining}
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+                  disabled={busy || pending.length >= remaining}
+                  accept={"image/jpeg,image/png,image/webp,image/heic,image/heif" + (kind === "diagram" ? ",application/pdf" : "")}
                   onChange={(e) => {
-                    add(Array.from(e.target.files || []));
+                    add(kind, Array.from(e.target.files || []));
                     e.target.value = "";
                   }}
                 />
               </label>
               <button
                 type="button"
-                disabled={busy || files.length >= remaining}
-                onClick={capture}
+                disabled={busy || pending.length >= remaining}
+                onClick={() => capture(kind)}
               >
                 Camera
               </button>
             </div>
-            {files.map((f, index) => (
+            {pending.map((f, index) => (
               <div key={index} className="bar">
-                {f.name}
+                {f.kind === "diagram" && f.file.type === "application/pdf" ? "PDF selected" : "Photo selected"}
                 <button
                   type="button"
-                  onClick={() => setFiles(files.filter((_, i) => index !== i))}
+                  aria-label="Remove selected file"
+                  onClick={() => setFiles(files.filter(entry => entry !== f))}
                 >
                   Remove
                 </button>
               </div>
             ))}
-          </fieldset>
-        )}
+          </fieldset>;
+        })}
         {op === "caption" && (
           <label>
             Caption

@@ -639,17 +639,19 @@ body:has(dialog[open]) {
   & .history-list p { margin: 4px 0; }
   & .diagram-gallery {
     display: grid;
-    grid-template-columns: repeat(auto-fill,minmax(min(100%,145px),1fr));
-    gap: 12px;
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    grid-auto-rows: clamp(70px, 17vw, 132px);
+    gap: 6px;
   }
   & .diagram-card { min-width: 0; position: relative; }
-  & .diagram-card > button { display: grid; gap: 8px; width: 100%; height: 100%; text-align: left; }
-  & .diagram-card .diagram-thumb { width: 100%; height: auto; aspect-ratio: 4/3; margin: 0; }
+  & .diagram-card > button { display: block; width: 100%; height: 100%; padding: 0; overflow: hidden; border-radius: 8px; }
+  & .diagram-card .diagram-thumb { display: block; width: 100%; height: 100%; aspect-ratio: auto; margin: 0; background-size: cover; background-position: center; }
   & .diagram-card details { position: absolute; right: 4px; top: 4px; }
   & .diagram-viewer { display: grid; gap: 12px; }
   & .diagram-viewer .preview { min-height: 180px; max-height: 65dvh; }
   & .document-list { display: grid; gap: 6px; }
   @media (max-width: 480px) {
+    & .diagram-gallery { grid-auto-rows: clamp(64px, 19vw, 100px); }
     & .item-field-pair { grid-template-columns: minmax(0,1fr); }
     & .configuration-row { grid-template-columns: 44px minmax(0,1fr); }
     & .configuration-row > .bar { grid-column: 2; }

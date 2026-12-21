@@ -99,7 +99,7 @@ export async function POST(req: Request) {
       params,
     );
     if (error || !slot?.stored)
-      return new Response("Upload unavailable. Retry the diagram.", {
+      return new Response("Upload unavailable. Retry the upload.", {
         status: 403,
       });
     if (slot.verified) return Response.json(slot.verified);
@@ -129,7 +129,7 @@ export async function POST(req: Request) {
     if (file_key) return await prepare(target, file_key);
     if (query.has("download")) {
       const { data, error } = await client.rpc("factory_diagram_download", { org, target });
-      if (error || !data?.file) return new Response("Diagram unavailable.", { status: 403 });
+      if (error || !data?.file) return new Response("Attachment unavailable.", { status: 403 });
       const { data: original } = await bucket.download(org + "/" + data.file);
       if (!original) return new Response("Original unavailable.", { status: 404 });
       const filename = String(data.name || "diagram").replace(/[\\/\u0000-\u001f\u007f]/g, "_");
@@ -154,7 +154,7 @@ export async function POST(req: Request) {
       thumbnail,
     });
     if (error || !data?.file)
-      return new Response("Diagram unavailable.", { status: 403 });
+      return new Response("Attachment unavailable.", { status: 403 });
     // Older uploads predate the private JPEG pages. Backfill on the first manager view.
     if (!data.pages && data.can_prepare) {
       await prepare(data.item, data.file).catch(() => undefined);
@@ -167,7 +167,7 @@ export async function POST(req: Request) {
       return new Response(
         data.pages
           ? "Preview unavailable."
-          : "Ask a manager to open this older diagram once to prepare the preview.",
+          : "Ask a manager to open this older attachment once to prepare the preview.",
         { status: 403 },
       );
     const bytes = Buffer.from(await object.data.arrayBuffer());
@@ -189,7 +189,7 @@ export async function POST(req: Request) {
     });
   } catch {
     return new Response(
-      "Unable to prepare this diagram. Check the image or PDF (100 pages maximum) and retry.",
+      "Unable to prepare this file. Check the image or PDF (100 pages maximum) and retry.",
       { status: 422 },
     );
   }

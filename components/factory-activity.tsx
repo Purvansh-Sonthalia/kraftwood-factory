@@ -28,9 +28,9 @@ const titles: Record<string, string> = {
   archive: "Cleared from recycle bin",
   archive_batch: "Cleared from recycle bin",
   access: "Updated Factory access",
-  attach: "Added diagram",
-  remove: "Removed diagram",
-  caption: "Edited diagram caption",
+  attach: "Added attachment",
+  remove: "Removed attachment",
+  caption: "Edited attachment caption",
   retire: "Retired status",
   priority: "Updated priority",
   retire_priority: "Retired priority",
@@ -51,7 +51,7 @@ const shared: Record<string, string> = {
   factory_supervisor_access: "Factory access",
   factory_work_items: "work item",
   factory_item_status_quantities: "production quantities",
-  factory_item_attachments: "diagram",
+  factory_item_attachments: "attachment",
   factory_files: "file",
   factory_item_sites: "worksite assignment",
   factory_work_item_materials: "materials",
@@ -116,7 +116,7 @@ export function describe(e: Entry) {
   )
     title = after.enabled ? "Granted Factory access" : "Revoked Factory access";
   if (table === "factory_item_status_quantities") title = "Updated production";
-  if (op === "View Preview") title = "Opened diagram";
+  if (op === "View Preview") title = "Opened attachment";
   if (op === "Write failed") title = "Change could not be saved";
   const subject = [
     e.person,

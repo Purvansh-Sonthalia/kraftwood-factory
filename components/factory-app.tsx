@@ -39,6 +39,7 @@ import {
   type Org,
   type Snapshot,
   type Diagram,
+  attachmentLabels, type AttachmentKind, type PendingFile,
   type Actor,
   type Item,
 } from "@/lib/factory";
@@ -408,7 +409,7 @@ function Factory({
           const { rows } = await rpc<Snapshot>("read", { org: org.id, page: "Item", target: id });
           if (rows[0]) updated.set(id, rows[0]);
         } catch {
-          if (currentPath === window.location.pathname) fail("Diagram saved. Refresh the item to see it.");
+          if (currentPath === window.location.pathname) fail("Attachment saved. Refresh the item to see it.");
         }
       }));
       if (updated.size && currentPath === loaded.current && currentPath === window.location.pathname) {
@@ -531,7 +532,7 @@ function Factory({
   async function save(
     op: string,
     d: Fields,
-    files: File[] = [],
+    files: PendingFile[] = [],
     again = false,
   ) {
     if (busy) return false;
@@ -584,7 +585,7 @@ function Factory({
       if (draft) localStorage.removeItem(String(draft));
       if (!again) edit(undefined);
       if (op === "caption" || op === "remove") {
-        const patchDiagram = (prior: Snapshot): Snapshot => ({
+        const patchAttachment = (prior: Snapshot): Snapshot => ({
           ...prior,
           rows: prior.rows.map((item) => {
             if (item.id !== result.id || item.version > result.version) return item;
@@ -598,14 +599,14 @@ function Factory({
             };
           }),
         });
-        setData(patchDiagram);
+        setData(patchAttachment);
         for (const [key, entry] of pageCache.current) {
           const cachedItem = entry.snapshot.rows.find((row) => row.id === result.id);
           if (cachedItem?.version === d.version)
-            pageCache.current.set(key, { ...entry, snapshot: patchDiagram(entry.snapshot) });
+            pageCache.current.set(key, { ...entry, snapshot: patchAttachment(entry.snapshot) });
           else if (cachedItem) pageCache.current.delete(key);
         }
-        notify(op === "remove" ? "Diagram removed." : "Caption saved.");
+        notify(op === "remove" ? "Attachment removed." : "Caption saved.");
         return true;
       }
       if (files.length) {
@@ -679,7 +680,7 @@ function Factory({
               "Permanently hide this item? History and files will remain retained.",
             trash: "Move " + i.name + " to the recycle bin?",
             restore: "Restore item?",
-            remove: "Remove this diagram from the item?",
+            remove: "Remove this attachment from the item?",
           } as Record<string, string>
         )[op],
       )
@@ -947,7 +948,7 @@ function Factory({
         )}
         {queueError && (
           <p role="alert">
-            Diagram pending · {queueError} <button onClick={() => void sync()}>Retry</button>
+            Attachment pending · {queueError} <button onClick={() => void sync()}>Retry</button>
             {pending.map((job) => (
               <button
                 key={job.request}
@@ -1265,21 +1266,30 @@ function Factory({
                   })}
                 </section>
                 <ItemHistory key={item.id} org={org.id} id={item.id} balances={item.balances} />
-                <section className="panel">
+                {(Object.keys(attachmentLabels) as AttachmentKind[]).map(kind => {
+                  const group = item.files?.filter(f => (f.kind ?? "diagram") === kind) ?? [];
+                  if (kind === "final_build") {
+                    if (group.some(file => file.created_at)) {
+                      group.sort((a, b) => Date.parse(b.created_at ?? "") - Date.parse(a.created_at ?? ""));
+                    } else {
+                      group.reverse();
+                    }
+                  }
+                  return <section className="panel" key={kind}>
                   <header>
-                    <h2>Diagrams · {item.files?.length || 0}</h2>
+                    <h2>{attachmentLabels[kind]} · {group.length}</h2>
                     {canWorkAt(siteFor(item)) &&
-                      (item.files?.length || 0) < 20 && (
-                        <button onClick={() => edit({ op: "attach", item })}>
+                      group.length < 20 && (
+                        <button onClick={() => edit({ op: "attach", item, kind })}>
                           + Add
                         </button>
                       )}
                   </header>
-                  <div className="diagram-gallery">{item.files?.map((file) => (
+                  <div className="diagram-gallery">{group.map((file) => (
                     <div className="diagram-card" key={file.id}>
-                      <button onClick={() => show(file)}>
+                      <button aria-label={file.caption || (kind === "diagram" ? "Open diagram" : "Open photo of item")} onClick={() => show(file)}>
                         <Thumbnail org={org.id} file={file} />
-                        {file.caption || file.name} ↗
+                        {file.caption && <span>{file.caption} ↗</span>}
                       </button>
                       {canWorkAt(siteFor(item)) && (
                         <details className="menu">
@@ -1307,7 +1317,8 @@ function Factory({
                       )}
                     </div>
                   ))}</div>
-                </section>
+                </section>;
+                })}
               </>
             )}
             {page === "Statuses/Priorities" && manager && (
@@ -1364,7 +1375,7 @@ function Factory({
         />
       )}
       {preview && (
-        <Viewer org={org.id} file={preview} files={item?.files ?? [preview]} select={show} close={() => show(undefined)} />
+        <Viewer org={org.id} file={preview} files={item?.files?.filter(f => (f.kind ?? "diagram") === (preview.kind ?? "diagram")) ?? [preview]} select={show} close={() => show(undefined)} />
       )}
     </div>
   );

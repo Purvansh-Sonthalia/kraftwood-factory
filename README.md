@@ -29,9 +29,9 @@ Inventory schema lives in the mother repo's `../supabase/migrations/`, not in th
 
 ## Factory rollout
 
-1. Test the shared migrations through `0018_factory_diagram_storage.sql` and `supabase/tests/0007_factory.test.sql` in a disposable Supabase project. These migrations seed production statuses, create the private bucket and install triggers on shared tables. Verify that existing Attendance accounts and worksite operations still work. Apply the migrations before enabling Factory traffic.
+1. Test the shared migrations through `0034_factory_final_product_images.sql` and `supabase/tests/0007_factory.test.sql` in a disposable Supabase project. These migrations seed production statuses, create the private bucket and install triggers on shared tables. Verify that existing Attendance accounts and worksite operations still work. Apply the migrations before enabling Factory traffic.
 2. Keep the existing `create-supervisor` Edge Function available. Creating an account uses the shared identity system. A Factory grant is a separate action. Check Settings if account creation succeeds and access provisioning fails.
-3. The browser uploads diagrams directly to private Supabase Storage with the signed-in manager's session. The Next.js route uses the same session to prepare JPEG previews with Sharp, Canvas and PDF.js. No service-role key is needed. Test image and PDF uploads in the target environment. HEIC support depends on the host decoder.
+3. The browser uploads diagrams and final product photos directly to private Supabase Storage with the signed-in manager's session. The Next.js route uses the same session to prepare JPEG previews with Sharp, Canvas and PDF.js. No service-role key is needed. Test image and PDF uploads in the target environment. HEIC support depends on the host decoder.
 4. Configure database and private object storage backups separately and test restores. Retired statuses, cleared items, previous files and event history remain stored. There is no automatic Factory purge. Check capacity periodically. Do not remove the private bucket during rollback.
 
 ### Android
