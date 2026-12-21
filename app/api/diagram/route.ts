@@ -127,6 +127,39 @@ export async function POST(req: Request) {
   }
   try {
     if (file_key) return await prepare(target, file_key);
+    if (query.has("recycle")) {
+      const { data, error } = await client.rpc("factory_recycle_preview", { org, target });
+      if (error || !data?.file) return new Response("Recycle bin attachment unavailable.", { status: 403 });
+      const page_no = Number(query.get("page") || 1);
+      const object = await bucket.download(org + "/" + data.file);
+      if (!object.data) return new Response("Original unavailable.", { status: 404 });
+      let bytes: Buffer;
+      let pages = Number(data.pages) || 1;
+      if (data.mime === "application/pdf") {
+        if (data.pages) {
+          const page = await bucket.download(org + "/" + data.file + "/preview/" + page_no + ".jpg");
+          if (!page.data) return new Response("PDF page unavailable.", { status: 404 });
+          bytes = Buffer.from(await page.data.arrayBuffer());
+        } else {
+          const rendered = await render(Buffer.from(await object.data.arrayBuffer()), page_no);
+          bytes = rendered.data;
+          pages = rendered.pages;
+        }
+      } else {
+        if (page_no !== 1) return new Response("Invalid page.", { status: 400 });
+        bytes = Buffer.from(await object.data.arrayBuffer());
+      }
+      const rendered = data.mime === "application/pdf" && query.has("thumb")
+        ? await sharp(bytes).resize(320, 240, { fit: "inside" }).jpeg().toBuffer()
+        : bytes;
+      return new Response(new Uint8Array(rendered), {
+        headers: {
+          "Content-Type": data.mime === "application/pdf" && query.has("thumb") ? "image/jpeg" : data.mime === "application/pdf" ? "image/jpeg" : data.mime,
+          "Cache-Control": "private, no-store",
+          "X-Pages": String(pages),
+        },
+      });
+    }
     if (query.has("download")) {
       const { data, error } = await client.rpc("factory_diagram_download", { org, target });
       if (error || !data?.file) return new Response("Attachment unavailable.", { status: 403 });

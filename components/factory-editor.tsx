@@ -82,15 +82,17 @@ export function Sheet({
   );
 }
 const imageCache = new Map<string, Promise<{ url: string; pages: number }>>();
-function cachedImage(org: string, id: string, page = 1, thumb = true, original = false) {
-  const key = `${org}:${id}:${page}:${original ? "original" : thumb ? "thumb" : "page"}`;
+function cachedImage(org: string, id: string, page = 1, thumb = true, original = false, recycle = false) {
+  const key = `${org}:${id}:${page}:${recycle ? "recycle" : original ? "original" : thumb ? "thumb" : "page"}`;
   const found = imageCache.get(key);
   if (found) {
     imageCache.delete(key);
     imageCache.set(key, found);
     return found;
   }
-  const request = media({ org, id, ...(original ? { download: "1" } : { page: String(page), ...(thumb ? { thumb: "1" } : {}) }) })
+  const request = media({ org, id, ...(recycle
+    ? { recycle: "1", page: String(page), ...(thumb ? { thumb: "1" } : {}) }
+    : original ? { download: "1" } : { page: String(page), ...(thumb ? { thumb: "1" } : {}) }) })
     .then(async response => ({
       url: URL.createObjectURL(await response.blob()),
       pages: Number(response.headers.get("X-Pages")) || 1,
@@ -104,7 +106,7 @@ function cachedImage(org: string, id: string, page = 1, thumb = true, original =
   void request.catch(() => { if (imageCache.get(key) === request) imageCache.delete(key); });
   return request;
 }
-export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
+export function Thumbnail({ org, file, original = false, recycle = false }: { org: string; file: Diagram; original?: boolean; recycle?: boolean }) {
   const [url, setUrl] = useState("");
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -113,7 +115,7 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();
-      cachedImage(org, file.id, 1, true, file.mime !== "application/pdf")
+      cachedImage(org, file.id, 1, true, original && file.mime !== "application/pdf", recycle)
         .then(({ url }) => {
           if (active) {
             link = url;
@@ -127,7 +129,7 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
       active = false;
       observer.disconnect();
     };
-  }, [org, file.id, file.mime]);
+  }, [org, file.id, file.mime, original, recycle]);
   return (
     <span
       ref={ref}
@@ -136,12 +138,14 @@ export function Thumbnail({ org, file }: { org: string; file: Diagram }) {
     />
   );
 }
-export function Viewer({ org, file, files, select, close }: {
+export function Viewer({ org, file, files, select, close, original = false, recycle = false }: {
   org: string;
   file: Diagram;
   files: Diagram[];
   select: (file: Diagram) => void;
   close: () => void;
+  original?: boolean;
+  recycle?: boolean;
 }) {
   const [documents, setDocuments] = useState(false);
   const [selection, setSelection] = useState({ attachment: file.id, page: 1, zoom: 1 });
@@ -159,13 +163,13 @@ export function Viewer({ org, file, files, select, close }: {
   useEffect(() => { viewer.current?.focus(); }, []);
   useEffect(() => {
     let active = true;
-    cachedImage(org, file.id, page, false, file.mime !== "application/pdf").then(({ url, pages }) => {
+    cachedImage(org, file.id, page, false, original && file.mime !== "application/pdf", recycle).then(({ url, pages }) => {
       if (active) setPreview({ key: requestKey, url, pages });
     }).catch((e) => {
       if (active) setPreview({ key: requestKey, error: message(e) });
     });
     return () => { active = false; };
-  }, [org, file.id, file.mime, page, requestKey]);
+  }, [org, file.id, file.mime, original, recycle, page, requestKey]);
   function choose(entry?: Diagram) {
     if (!entry) return;
     setSelection({ attachment: entry.id, page: 1, zoom: 1 });
@@ -231,7 +235,7 @@ export function Viewer({ org, file, files, select, close }: {
           <span>{index + 1} / {files.length}</span>
           <button onClick={() => choose(files[index + 1])} disabled={index >= files.length - 1}>Next ›</button>
           {!!pdfs.length && <button aria-expanded={documents} onClick={() => setDocuments(!documents)}>Documents</button>}
-          <button onClick={download} disabled={downloading}>{downloading ? "Preparing…" : "Download original"}</button>
+          {!recycle && <button onClick={download} disabled={downloading}>{downloading ? "Preparing…" : "Download original"}</button>}
         </div>
         {downloadError && <p role="alert">{downloadError}</p>}
         {documents && <div className="document-list">{pdfs.map((entry) =>

@@ -41,6 +41,7 @@ export type Diagram = {
 };
 export type Item = {
   id: string;
+  purging_at?: string | null;
   created_at: string | null;
   name: string;
   version: number;
@@ -82,6 +83,11 @@ export type Snapshot = {
   list_units?: number;
   list_cursor?: { id: string; date: string } | null;
 };
+export type RecycleBin = {
+  sites: { id: string; name: string; code: string; items: number; purging_at?: string | null }[];
+  items: { id: string; name: string; quantity: number; worksite_id: string; worksite_name: string; version: number; purging_at?: string | null }[];
+  attachments: { id: string; item_id: string; item_name: string; worksite_name: string; kind: AttachmentKind; caption: string | null; mime: string; purging_at?: string | null }[];
+};
 export type Production = { items: number; units: number; balances: Record<string, number> };
 export const canWorkAt = (site?: Site) => !!site?.is_active && !site.completed_at;
 export type Org = { id: string; name: string; role: string };
@@ -101,6 +107,19 @@ export const write = (
   d: Fields,
   request = crypto.randomUUID(),
 ) => rpc<{ id: string; version: number }>("write", { org, op, d, request });
+export async function purgeRecycleEntry(org: string, kind: string, id: string) {
+  const prepared = await rpc<{ files: { id: string; pages: number }[] }>("recycle_prepare_purge", { org, kind, target: id });
+  const client = getSupabaseClient();
+  for (const file of prepared.files) {
+    const paths = [org + "/" + file.id];
+    for (let page = 1; page <= file.pages; page++) paths.push(`${org}/${file.id}/preview/${page}.jpg`);
+    for (let offset = 0; offset < paths.length; offset += 100) {
+      const { error } = await client.storage.from("factory-private").remove(paths.slice(offset, offset + 100));
+      if (error) throw new Error("Could not remove stored media. The entry remains in the bin and can be retried.");
+    }
+  }
+  return rpc<{ id: string; kind: string }>("recycle_finish_purge", { org, kind, target: id });
+}
 export async function media(params: Record<string, string>, signal?: AbortSignal) {
   const session = (await getSupabaseClient().auth.getSession()).data.session;
   const response = await fetch("/api/diagram?" + new URLSearchParams(params), {

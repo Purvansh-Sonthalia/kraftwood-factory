@@ -29,7 +29,7 @@ const titles: Record<string, string> = {
   archive_batch: "Cleared from recycle bin",
   access: "Updated Factory access",
   attach: "Added attachment",
-  remove: "Removed attachment",
+  remove: "Moved attachment to recycle bin",
   caption: "Edited attachment caption",
   retire: "Retired status",
   priority: "Updated priority",

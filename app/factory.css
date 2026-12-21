@@ -639,19 +639,67 @@ body:has(dialog[open]) {
   & .history-list p { margin: 4px 0; }
   & .diagram-gallery {
     display: grid;
-    grid-template-columns: repeat(4,minmax(0,1fr));
-    grid-auto-rows: clamp(70px, 17vw, 132px);
+    grid-template-columns: repeat(auto-fill,minmax(min(100%,190px),1fr));
+    grid-auto-rows: auto;
     gap: 6px;
   }
   & .diagram-card { min-width: 0; position: relative; }
-  & .diagram-card > button { display: block; width: 100%; height: 100%; padding: 0; overflow: hidden; border-radius: 8px; }
-  & .diagram-card .diagram-thumb { display: block; width: 100%; height: 100%; aspect-ratio: auto; margin: 0; background-size: cover; background-position: center; }
+  & .diagram-card > button { display: grid; grid-template-rows: minmax(0,1fr) auto; width: 100%; min-height: 0; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; border-radius: 8px; }
+  & .diagram-card .diagram-thumb { display: block; width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; margin: 0; background-size: cover; background-position: center; }
+  & .diagram-card > button > span:last-child { display: block; padding: 5px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   & .diagram-card details { position: absolute; right: 4px; top: 4px; }
+  & .recycle-gallery {
+    grid-template-columns: repeat(auto-fill,minmax(min(100%,190px),1fr));
+    grid-auto-rows: auto;
+    align-items: stretch;
+  }
+  & .recycle-gallery .diagram-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  & .recycle-gallery .diagram-card > button {
+    display: grid;
+    grid-template-rows: minmax(0,1fr);
+    height: auto;
+    aspect-ratio: 4 / 3;
+    gap: 6px;
+    text-align: left;
+    color: inherit;
+    background: transparent;
+    border: 0;
+  }
+  & .recycle-gallery .diagram-thumb { height: 100%; border-radius: 5px; }
+  & .recycle-card-heading { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+  & .recycle-card-heading > div { min-width: 0; overflow-wrap: anywhere; }
+  & .recycle-card-heading strong { display: block; }
+  & .recycle-card-heading small { margin-top: 2px; }
+  & .recycle-list-entry { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px; border: 1px solid transparent; border-bottom-color: var(--border); border-radius: 8px; }
+  & .recycle-list-entry:last-child { border-bottom-color: transparent; }
+  & .recycle-list-entry > div { min-width: 0; overflow-wrap: anywhere; }
+  & .recycle-selected { border-color: var(--primary) !important; background: var(--accent-muted); }
+  & .recycle-select-all { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; }
+  & .recycle-select-all input { width: 18px; height: 18px; margin: 0; }
+  & .recycle-bulk-actions > .bar { max-width: 100%; }
+  & .recycle-bulk-actions > .bar > button { white-space: normal; }
+  & article.panel.recycle-item-card { position: relative; }
+  & .recycle-item-heading { display: flex; align-items: flex-start; gap: 10px; }
+  & .recycle-inline-check { display: inline-flex; align-items: center; flex: none; padding-top: 2px; }
+  & .recycle-inline-check input { width: 18px; height: 18px; margin: 0; }
+  & .recycle-entry-check input { width: 18px; height: 18px; margin: 0; }
+  & .recycle-entry-check { display: inline-flex; align-items: center; padding: 6px; }
+  & .recycle-bulk-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
   & .diagram-viewer { display: grid; gap: 12px; }
   & .diagram-viewer .preview { min-height: 180px; max-height: 65dvh; }
   & .document-list { display: grid; gap: 6px; }
   @media (max-width: 480px) {
-    & .diagram-gallery { grid-auto-rows: clamp(64px, 19vw, 100px); }
+    & .diagram-gallery:not(.recycle-gallery) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    & .recycle-gallery { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    & .recycle-bulk-actions { align-items: flex-start; }
+    & .recycle-bulk-actions > .bar { width: 100%; }
     & .item-field-pair { grid-template-columns: minmax(0,1fr); }
     & .configuration-row { grid-template-columns: 44px minmax(0,1fr); }
     & .configuration-row > .bar { grid-column: 2; }

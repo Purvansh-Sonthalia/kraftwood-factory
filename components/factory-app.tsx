@@ -15,7 +15,7 @@ import { ItemHistory } from "@/components/factory-history";
 import Link from "next/link";
 import { inv, type OrgAccess } from "@/lib/inventory/client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { canWorkAt, type Production, type Status, type Priority } from "@/lib/factory";
+import { canWorkAt, type Production, type Status, type Priority, type RecycleBin, purgeRecycleEntry } from "@/lib/factory";
 import { factoryHref, factoryView, factoryPages, adminPage, type View } from "@/lib/factory-navigation";
 import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
@@ -138,6 +138,7 @@ function Access() {
   );
 }
 const empty: Snapshot = { manager: false, sites: [], statuses: [], priorities: [], rows: [] };
+type RecyclePick = { key: string; kind: "site" | "item" | "attachment"; id: string; version?: number; label: string; blockedRestore?: boolean };
 const PAGE_CACHE_LIFETIME = 20_000;
 function listFilters(site?: string) {
   const query = new URLSearchParams(window.location.search);
@@ -171,6 +172,9 @@ function Factory({
   const [drawer, showDrawer] = useState(false);
   const [data, setData] = useState(empty),
     [people, setPeople] = useState<Actor[]>([]);
+  const [recycle, setRecycle] = useState<RecycleBin>({ sites: [], items: [], attachments: [] });
+  const [recyclePicks, setRecyclePicks] = useState<Map<string, RecyclePick>>(new Map());
+  const recycleSelectAllRef = useRef<HTMLInputElement>(null);
   const [editor, edit] = useState<Editor>(),
     [preview, show] = useState<Diagram>();
   const [error, fail] = useState(""),
@@ -304,6 +308,9 @@ function Factory({
         ? await rpc<Snapshot>("work_item_list", { org: org.id, ...filters })
         : page === "Factory Access" ? await rpc<Snapshot>("access_roster", { org: org.id })
         : await rpc<Snapshot>("read", { org: org.id, page: rpcPage, target: id });
+      const recycleData = page === "Recycle Bin" && manager
+        ? await rpc<RecycleBin>("recycle_bin", { org: org.id })
+        : { sites: [], items: [], attachments: [] };
       if (num !== seq.current) return;
       if (!fresh) {
         if (pageCache.current.size >= 12) {
@@ -314,8 +321,11 @@ function Factory({
       }
       if (page === "Item" && !snapshot.rows.length) fail("This item is no longer available.");
       setPeople(rpcPage === "Access roster" ? snapshot.rows as unknown as Actor[] : []);
-      const viewData = rpcPage === "Access roster" ? { ...snapshot, rows: [] } : snapshot;
+      const viewData = rpcPage === "Access roster" ? { ...snapshot, rows: [] }
+        : page === "Recycle Bin" ? { ...snapshot, rows: recycleData.items as unknown as Item[] }
+        : snapshot;
       setData(viewData);
+      setRecycle(recycleData);
       if (!fresh && manager && !id && !configPage)
         try { localStorage.setItem(scope + ":cache:" + pathname, JSON.stringify(viewData)); } catch {}
     } catch (e) {
@@ -462,7 +472,7 @@ function Factory({
     }
   }, [blocked, loadedPath, pathname, sync]);
   function resetNavigation() {
-    setPicks(null); notify(""); showDrawer(false); edit(undefined); show(undefined); fail(""); more(40);
+    setPicks(null); setRecyclePicks(new Map()); notify(""); showDrawer(false); edit(undefined); show(undefined); fail(""); more(40);
   }
   function navigate(event?: { preventDefault: () => void }) {
     if (!canLeave()) { event?.preventDefault(); return false; }
@@ -680,12 +690,62 @@ function Factory({
               "Permanently hide this item? History and files will remain retained.",
             trash: "Move " + i.name + " to the recycle bin?",
             restore: "Restore item?",
-            remove: "Remove this attachment from the item?",
+            remove: "Move this attachment to the recycle bin?",
           } as Record<string, string>
         )[op],
       )
     )
       void save(op, { id: i.id, version: i.version, attachment: file?.id });
+  }
+  function recycleAction(actionName: "trash", kind: "site", id: string) {
+    if (busy || !confirm("Move this worksite and its contents to the Recycle Bin?")) return;
+    lock(true);
+    void rpc("recycle_action", { org: org.id, action: actionName, kind, target: id })
+      .then(async () => { pageCache.current.clear(); await refresh(); notify("Worksite moved to the Recycle Bin."); })
+      .catch(e => fail(message(e)))
+      .finally(() => lock(false));
+  }
+  function toggleRecyclePick(entry: RecyclePick) {
+    setRecyclePicks(current => {
+      const next = new Map(current);
+      if (next.has(entry.key)) next.delete(entry.key);
+      else next.set(entry.key, entry);
+      return next;
+    });
+  }
+  async function applyRecycleSelection(actionName: "restore" | "purge") {
+    const entries = [...recyclePicks.values()];
+    if (!entries.length || busy) return;
+    if (actionName === "restore" && entries.some(entry => entry.blockedRestore)) {
+      fail("Deselect entries that are already being deleted or whose worksite is inactive or complete.");
+      return;
+    }
+    const label = entries.length === 1 ? entries[0].label : `${entries.length} selected entries`;
+    const messageText = actionName === "purge"
+      ? `Permanently delete ${label} and its stored media? This cannot be undone.`
+      : `Restore ${label} from the Recycle Bin?`;
+    if (!confirm(messageText)) return;
+    lock(true);
+    fail("");
+    let completed = 0;
+    try {
+      for (const entry of entries) {
+        if (actionName === "purge") await purgeRecycleEntry(org.id, entry.kind, entry.id);
+        else await rpc("recycle_action", { org: org.id, action: actionName, kind: entry.kind, target: entry.id, expected_version: entry.version });
+        completed++;
+        setRecyclePicks(current => {
+          const next = new Map(current);
+          next.delete(entry.key);
+          return next;
+        });
+      }
+      pageCache.current.clear();
+      await refresh();
+      notify(actionName === "purge" ? `Permanently deleted ${completed} entries.` : `Restored ${completed} entries.`);
+    } catch (e) {
+      if (completed) { pageCache.current.clear(); await refresh(); }
+      fail(message(e));
+    } finally { lock(false); }
   }
   const siteById = new Map(data.sites.map((site) => [site.id, site]));
   const siteFor = (i: Item) => siteById.get(i.worksite_id)!;
@@ -715,6 +775,15 @@ function Factory({
       (!deadline || deadline === due(i, w, finished(i)));
   });
   const visible = page === "Work Items" && data.list_total !== undefined ? results : results.slice(0, limit);
+  const recycleEntries: RecyclePick[] = bin ? [
+    ...recycle.sites.map(site => ({ key: "site:" + site.id, kind: "site" as const, id: site.id, label: site.name, blockedRestore: !!site.purging_at })),
+    ...data.rows.map(i => ({ key: "item:" + i.id, kind: "item" as const, id: i.id, version: i.version, label: i.name, blockedRestore: !!i.purging_at || !canWorkAt(siteFor(i)) })),
+    ...recycle.attachments.map(file => ({ key: "attachment:" + file.id, kind: "attachment" as const, id: file.id, label: file.caption || file.item_name, blockedRestore: !!file.purging_at })),
+  ] : [];
+  const allRecycleSelected = recycleEntries.length > 0 && recycleEntries.every(entry => recyclePicks.has(entry.key));
+  useEffect(() => {
+    if (recycleSelectAllRef.current) recycleSelectAllRef.current.indeterminate = recyclePicks.size > 0 && !allRecycleSelected;
+  }, [allRecycleSelected, recyclePicks.size]);
   const selectable = visible.filter((i) => canWorkAt(siteFor(i)));
   const blank: Production = { items: 0, units: 0, balances: {} };
   const liveSites = sites.filter((w) => canWorkAt(w));
@@ -772,7 +841,7 @@ function Factory({
     return (
       <article
         key={i.id}
-        className={"panel" + (selecting && picks.has(i.id) ? " picked" : "")}
+        className={"panel" + (bin ? " recycle-item-card" : "") + (recyclePicks.has("item:" + i.id) ? " recycle-selected" : "") + (selecting && picks.has(i.id) ? " picked" : "")}
       >
         <ItemRow
           item={i}
@@ -804,32 +873,25 @@ function Factory({
             </div>
           }
         >
-          <div>
-            <strong>{i.name}</strong> × {i.quantity}
-            <small>
-              {w.name} {!w.is_active && " · Inactive"}
-            </small>
-            {(flag || priorityLabel) && (
-              <em>
-                {priorityLabel && <><i style={{ background: itemPriority?.colour }} />{priorityLabel}{" "}</>}
-                {flag} {flag && i.target_date}
-              </em>
-            )}
+          <div className={bin ? "recycle-item-heading" : undefined}>
+            {bin && <label className="recycle-inline-check"><input type="checkbox" disabled={busy} checked={recyclePicks.has("item:" + i.id)} onChange={() => toggleRecyclePick({ key: "item:" + i.id, kind: "item", id: i.id, version: i.version, label: i.name, blockedRestore: !!i.purging_at || !canWorkAt(w) })} aria-label={`Select ${i.name}`} /></label>}
+            <div>
+              <strong>{i.name}</strong> × {i.quantity}
+              <small>
+                {w.name} {!w.is_active && " · Inactive"}
+              </small>
+              {(flag || priorityLabel) && (
+                <em>
+                  {priorityLabel && <><i style={{ background: itemPriority?.colour }} />{priorityLabel}{" "}</>}
+                  {flag} {flag && i.target_date}
+                </em>
+              )}
+            </div>
           </div>
           {!bin && (
             <span className="item-dimensions">{i.dimensions?.trim()}</span>
           )}
         </ItemRow>
-        {bin && w.is_active && (
-          <div className="bar">
-            <button disabled={busy || !canWorkAt(w)} onClick={() => action("restore", i)}>
-              Restore
-            </button>
-            <button disabled={busy} onClick={() => action("archive", i)}>
-              Clear from bin
-            </button>
-          </div>
-        )}
       </article>
     );
   }
@@ -1015,27 +1077,6 @@ function Factory({
                       + Worksite
                     </button>
                   )}
-                  {manager && bin && data.rows.some((i) => siteFor(i)?.is_active) && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        const items = results
-                          .filter((i) => siteFor(i).is_active)
-                          .map(({ id, version }) => ({ id, version }));
-                        if (
-                          items.length &&
-                          confirm(
-                            "Clear " +
-                              items.length +
-                              " matching items from the bin? This cannot be undone. Files and history stay retained.",
-                          )
-                        )
-                          void save("archive_batch", { items });
-                      }}
-                    >
-                      Clear matching items
-                    </button>
-                  )}
                   {page === "Work Items" &&
                     (selected ? canWorkAt(selected) : data.sites.some(canWorkAt)) && (
                       <button
@@ -1061,12 +1102,45 @@ function Factory({
                 )}
               </>
             )}
+            {bin && manager && <>
+              <section className="panel recycle-bulk-actions">
+                <label className="recycle-select-all"><input ref={recycleSelectAllRef} type="checkbox" disabled={busy || !recycleEntries.length} checked={allRecycleSelected} onChange={() => setRecyclePicks(allRecycleSelected ? new Map() : new Map(recycleEntries.map(entry => [entry.key, entry])))} /> Select all</label>
+                <strong>{recyclePicks.size} selected</strong>
+                <div className="bar">
+                  <button className="primary" disabled={busy || !recyclePicks.size} onClick={() => void applyRecycleSelection("restore")}>Restore selected</button>
+                  <button disabled={busy || !recyclePicks.size} onClick={() => void applyRecycleSelection("purge")}>Permanently delete selected</button>
+                  {!!recyclePicks.size && <button disabled={busy} onClick={() => setRecyclePicks(new Map())}>Clear selection</button>}
+                </div>
+              </section>
+              <section className="panel">
+                <h2>Worksites in Recycle Bin</h2>
+                {recycle.sites.map(site => <div className={"recycle-list-entry" + (recyclePicks.has("site:" + site.id) ? " recycle-selected" : "")} key={site.id}>
+                  <label className="recycle-entry-check"><input type="checkbox" disabled={busy} checked={recyclePicks.has("site:" + site.id)} onChange={() => toggleRecyclePick({ key: "site:" + site.id, kind: "site", id: site.id, label: site.name, blockedRestore: !!site.purging_at })} aria-label={`Select worksite ${site.name}`} /></label>
+                  <div><strong>{site.name}</strong><small>{site.code} · {site.items} items</small></div>
+                </div>)}
+                {!recycle.sites.length && <p>No worksites in the bin.</p>}
+              </section>
+              <section className="panel">
+                <h2>Deleted diagrams and photos</h2>
+                <div className="diagram-gallery recycle-gallery">{recycle.attachments.map(file => <div className={"diagram-card" + (recyclePicks.has("attachment:" + file.id) ? " recycle-selected" : "")} key={file.id}>
+                  <div className="recycle-card-heading">
+                    <label className="recycle-entry-check"><input type="checkbox" disabled={busy} checked={recyclePicks.has("attachment:" + file.id)} onChange={() => toggleRecyclePick({ key: "attachment:" + file.id, kind: "attachment", id: file.id, label: file.caption || file.item_name, blockedRestore: !!file.purging_at })} aria-label={`Select ${file.kind === "diagram" ? "diagram" : "photo"} for ${file.item_name}`} /></label>
+                    <div><strong>{file.kind === "diagram" ? "Diagram" : "Photo of item"}</strong><small>{file.caption || file.item_name} · {file.worksite_name}</small></div>
+                  </div>
+                  <button aria-label={`Preview ${file.kind === "diagram" ? "diagram" : "photo"} for ${file.item_name}`} onClick={() => show(file as unknown as Diagram)}>
+                    <Thumbnail org={org.id} file={file as unknown as Diagram} original={manager} recycle />
+                  </button>
+                </div>)}</div>
+                {!recycle.attachments.length && <p>No deleted attachments.</p>}
+              </section>
+            </>}
             {(page === "Work Items" || bin) && (
               <>
                 {!selecting && selected && (
                   <section className="panel">
                     <div className="bar">
                       {selected.code} · {selected.address || selected.timezone}
+                      {manager && <button disabled={busy} onClick={() => void recycleAction("trash", "site", selected.id)}>Move worksite to Recycle Bin</button>}
                       {canWorkAt(selected) && <div className="bar">
                         <button onClick={() => edit({ op: "site", site: selected })}>Edit worksite</button>
                         <button disabled={busy || !selected.ready} onClick={() => {
@@ -1288,7 +1362,7 @@ function Factory({
                   <div className="diagram-gallery">{group.map((file) => (
                     <div className="diagram-card" key={file.id}>
                       <button aria-label={file.caption || (kind === "diagram" ? "Open diagram" : "Open photo of item")} onClick={() => show(file)}>
-                        <Thumbnail org={org.id} file={file} />
+                        <Thumbnail org={org.id} file={file} original={manager} />
                         {file.caption && <span>{file.caption} ↗</span>}
                       </button>
                       {canWorkAt(siteFor(item)) && (
@@ -1375,7 +1449,10 @@ function Factory({
         />
       )}
       {preview && (
-        <Viewer org={org.id} file={preview} files={item?.files?.filter(f => (f.kind ?? "diagram") === (preview.kind ?? "diagram")) ?? [preview]} select={show} close={() => show(undefined)} />
+        <Viewer org={org.id} file={preview} files={bin
+          ? recycle.attachments.filter(f => f.kind === (preview.kind ?? "diagram")) as unknown as Diagram[]
+          : item?.files?.filter(f => (f.kind ?? "diagram") === (preview.kind ?? "diagram")) ?? [preview]}
+          select={show} close={() => show(undefined)} original={manager} recycle={bin} />
       )}
     </div>
   );
