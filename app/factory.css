@@ -107,6 +107,65 @@
     padding: 16px;
     box-shadow: 0 1px 2px #00000005;
   }
+  &.platform-access {
+    max-width: 1320px;
+    width: 100%;
+    margin-inline: auto;
+    padding: clamp(20px,3vw,36px) var(--space) 40px;
+    gap: 18px;
+    padding-bottom: 40px;
+  }
+  & .platform-access-head {
+    align-items: flex-end;
+    padding: 12px 2px 4px;
+  }
+  & .platform-access-head h1 { font-size: clamp(25px, 3vw, 36px); margin-top: 6px; }
+  & .platform-access-head p { max-width: 680px; color: var(--muted); margin: 8px 0 0; }
+  & .platform-eyebrow { color: var(--primary); font-weight: 700; letter-spacing: .1em; font-size: 11px; }
+  & .platform-head-actions { display: flex; gap: 8px; }
+  & .platform-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+  & .platform-metrics article { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
+  & .platform-metrics strong { display: block; margin-top: 4px; font-size: 26px; }
+  & .platform-columns { display: grid; grid-template-columns: minmax(260px,.78fr) minmax(0,1.5fr); gap: 16px; align-items: start; margin-top: 14px; }
+  & .platform-organizations, & .platform-accounts { min-width: 0; }
+  & .platform-org-list { display: grid; gap: 6px; }
+  & .platform-org-list > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+  & .platform-org-list > button[aria-current="true"] { border-color: var(--primary); background: var(--accent-muted); }
+  & .platform-org-list > button > span:first-child { display: grid; gap: 3px; }
+  & .platform-state { display: inline-flex; align-items: center; width: fit-content; border-radius: 99px; padding: 3px 9px; font-size: 12px; font-weight: 650; }
+  & .platform-state.active { color: #166534; background: #dcfce7; }
+  & .platform-state.inactive { color: #92400e; background: #fef3c7; }
+  & .platform-inline-form, & .platform-create-account { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+  & .platform-inline-form { display: flex; align-items: end; gap: 10px; }
+  & .platform-inline-form label, & .platform-create-grid label, & .platform-member-actions label, & .platform-search { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 13px; }
+  & .platform-inline-form label { flex: 1; }
+  & .platform-account-toolbar { display: grid; grid-template-columns: minmax(190px,.8fr) minmax(0,1.2fr); gap: 10px; align-items: end; margin-top: 12px; }
+  & .platform-role-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  & .platform-role-filters button { min-height: 34px; padding: 6px 10px; color: var(--muted); }
+  & .platform-role-filters button[aria-pressed="true"] { background: var(--accent-muted); color: var(--accent-muted-foreground); border-color: var(--primary); }
+  & .platform-role-filters button span { display: inline-block; min-width: 1.5em; margin-left: 4px; border-radius: 99px; padding: 1px 5px; background: var(--nav-hover); font-size: 11px; text-align: center; }
+  & .platform-account-workspace { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; }
+  & .platform-account-head-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+  & .platform-account-dialog { width: min(92vw,720px); padding: 20px; border: 1px solid var(--border); box-shadow: 0 20px 70px #0005; }
+  & .platform-account-dialog .platform-create-account { border: 0; margin: 0; padding: 0; }
+  & .platform-account-dialog header { position: static; display: flex; align-items: flex-start; padding: 0 0 16px; }
+  & .platform-account-dialog header h2 { margin-top: 5px; }
+  & .platform-account-dialog header p { color: var(--muted); margin: 5px 0 0; font-size: 13px; }
+  & .platform-account-dialog footer { position: static; display: flex; justify-content: flex-end; gap: 8px; padding: 16px 0 0; }
+  & .platform-account-dialog footer button { width: auto; min-width: 110px; }
+  & .platform-account-dialog .platform-create-grid { margin-block: 16px; }
+  & .relative > button[aria-pressed] { width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  & .relative > button[aria-pressed]:hover { background: var(--nav-hover); }
+  & .platform-member-list { display: grid; margin-top: 12px; }
+  & .platform-member-list > article { display: grid; grid-template-columns: minmax(120px,.75fr) minmax(0,1.5fr); align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid var(--border); }
+  & .platform-member-info { display: grid; gap: 4px; min-width: 130px; }
+  & .platform-member-actions { display: grid; grid-template-columns: minmax(100px,.8fr) minmax(120px,1fr) minmax(95px,.8fr); align-items: end; gap: 8px; }
+  & .platform-member-actions button, & .platform-member-actions select { min-height: 38px; }
+  & .platform-create-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 12px 0; }
+  & .platform-message { padding: 11px 14px; border: 1px solid var(--border); border-radius: 10px; margin: 0; }
+  & .platform-message.success { border-color: #86efac; color: #166534; background: #f0fdf4; }
+  & .platform-message.error { border-color: #fca5a5; background: #fef2f2; }
+  & .platform-empty { color: var(--muted); padding: 16px 0; }
   & article.panel {
     padding-block: 5px;
   }
@@ -325,6 +384,9 @@ body:has(dialog[open]) {
   }
 }
 @media (max-width: 900px) {
+  .factory.platform-access { padding-left: var(--space); }
+  .factory.platform-access .platform-columns { grid-template-columns: minmax(0,1fr); }
+  .factory.platform-access dialog.platform-account-dialog { width: min(94vw,720px); max-height: 90dvh; margin: auto; border-radius: 18px; }
   .factory aside:not(.open) {
     display: none;
   }
@@ -355,6 +417,22 @@ body:has(dialog[open]) {
     max-width: 100%;
     border-radius: 18px 18px 0 0;
   }
+}
+@media (max-width: 700px) {
+  .factory.platform-access .platform-account-workspace { grid-template-columns: minmax(0,1fr); }
+  .factory.platform-access .platform-account-toolbar { grid-template-columns: minmax(0,1fr); }
+  .factory.platform-access .platform-member-list > article { align-items: stretch; flex-direction: column; }
+  .factory.platform-access .platform-member-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .factory.platform-access .platform-member-actions > * { min-width: 0; }
+}
+@media (max-width: 700px) {
+  .factory.platform-access dialog.platform-account-dialog { width: min(94vw,720px); max-height: 90dvh; margin: auto auto 0; border-radius: 18px 18px 0 0; }
+}
+@media (max-width: 480px) {
+  .factory.platform-access dialog.platform-account-dialog { width: 100vw; max-height: 94dvh; padding: 16px; }
+  .factory.platform-access .platform-account-dialog .platform-create-grid { grid-template-columns: minmax(0,1fr); }
+  .factory.platform-access .platform-account-head-actions { width: 100%; }
+  .factory.platform-access .platform-account-head-actions button { flex: 1; }
 }
 
 .factory {
@@ -696,6 +774,19 @@ body:has(dialog[open]) {
   & .diagram-viewer .preview { min-height: 180px; max-height: 65dvh; }
   & .document-list { display: grid; gap: 6px; }
   @media (max-width: 480px) {
+    &.platform-access { padding: 20px 12px 32px; }
+    & .platform-access-head { align-items: flex-start; }
+    & .platform-head-actions { width: 100%; }
+    & .platform-head-actions button { flex: 1; }
+    & .platform-metrics { gap: 7px; }
+    & .platform-metrics article { padding: 10px; }
+    & .platform-metrics strong { font-size: 21px; }
+    & .platform-columns { grid-template-columns: minmax(0,1fr); }
+    & .platform-inline-form { align-items: stretch; flex-direction: column; }
+    & .platform-member-list > article { align-items: stretch; flex-direction: column; }
+    & .platform-member-actions { justify-content: stretch; }
+    & .platform-member-actions > * { flex: 1 1 125px; }
+    & .platform-create-grid { grid-template-columns: minmax(0,1fr); }
     & .diagram-gallery:not(.recycle-gallery) { grid-template-columns: repeat(2,minmax(0,1fr)); }
     & .recycle-gallery { grid-template-columns: repeat(2,minmax(0,1fr)); }
     & .recycle-bulk-actions { align-items: flex-start; }

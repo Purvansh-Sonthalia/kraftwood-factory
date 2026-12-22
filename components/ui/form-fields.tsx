@@ -70,7 +70,6 @@ export const PasswordField = forwardRef<HTMLInputElement, FieldProps>(
           />
           <button
             type="button"
-            tabIndex={-1}
             className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-foreground focus-ring"
             onClick={() => setVisible((v) => !v)}
             aria-label={visible ? "Hide password" : "Show password"}

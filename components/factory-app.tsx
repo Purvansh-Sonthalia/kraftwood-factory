@@ -8,12 +8,13 @@ import {
 import { useState, useEffect, useRef, useCallback } from "react";
 import SettingsPage from "@/components/factory-settings";
 import { FactoryAccess, type Changes } from "@/components/factory-access";
+import { PlatformAdminAccess } from "@/components/platform-admin-access";
 import { useInventoryDesktop } from "@/components/inventory/desktop-access";
 import { ActivityFeed } from "@/components/factory-activity";
 import { SortableConfiguration } from "@/components/factory-configuration";
 import { ItemHistory } from "@/components/factory-history";
 import Link from "next/link";
-import { inv, type OrgAccess } from "@/lib/inventory/client";
+import { inv, platformIsAdmin, type OrgAccess } from "@/lib/inventory/client";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { canWorkAt, type Production, type Status, type Priority, type RecycleBin, purgeRecycleEntry } from "@/lib/factory";
 import { factoryHref, factoryView, factoryPages, adminPage, type View } from "@/lib/factory-navigation";
@@ -70,13 +71,16 @@ function Access() {
   const [orgs, setOrgs] = useState<Org[]>([]),
     [error, setError] = useState("");
   const [inventory, setInventory] = useState<OrgAccess[]>([]);
+  const [platformAdmin,setPlatformAdmin]=useState<boolean>();
   const current = query.get("org");
   const check = useCallback(async () => {
     try {
-      const [allowed, storeAccess] = await Promise.all([
+      const [allowed, storeAccess, isPlatformAdmin] = await Promise.all([
         rpc<Org[]>("access"),
         inventoryDesktop ? inv<OrgAccess[]>("access").catch(() => []) : Promise.resolve([]),
+        platformIsAdmin(),
       ]);
+      setPlatformAdmin(isPlatformAdmin);
       for (const old of previous.current) {
         if (
           !allowed.some((o) => o.id === old.id && o.role === old.role)
@@ -97,6 +101,7 @@ function Access() {
       setError(message(e));
       setOrgs([]);
       setInventory([]);
+      setPlatformAdmin(false);
     }
   }, [user,inventoryDesktop]);
   useEffect(() => {
@@ -124,6 +129,7 @@ function Access() {
     };
   }, [check]);
   const org = orgs.find((o) => o.id === current) ?? orgs[0];
+  if(platformAdmin)return <PlatformAdminAccess signOut={signOut}/>;
   if (!org || !user)
     return (
       <div className="factory empty">
