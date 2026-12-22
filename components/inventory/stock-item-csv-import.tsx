@@ -135,7 +135,7 @@ export function StockItemCsvImport({org,onClose,onComplete}:{org:string;onClose:
    if(invalid.length){
     setRows(current=>current.map(row=>{
      const result=invalid.find(item=>item.row===row);
-     return result?{...row,error:result.error,status:"Fix CSV"}:row;
+     return result?{...row,error:result.error??"Invalid row.",status:"Fix CSV"}:row;
     }));
     throw new Error(`${invalid.length} row(s) need correction. Fix the CSV and choose it again.`);
    }
