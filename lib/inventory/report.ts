@@ -18,7 +18,7 @@ export const catalog: Record<Source, string[]> = {
   vouchers: register, receipts: [...register,...identity,"quantity","entered_quantity","entered_unit","supplier_amount","supplier_rate","amount","rate"],
   costs: costing, counts: [...register,...identity,"book_quantity","counted_quantity","quantity","rate","amount"],
   waste: [...register,...identity,"quantity","amount","site_id","site","item_id","item","already_charged","original_issue"],
-  activity: ["id","date","occurred_at","actor","action","entity_id","before_data","after_data"],
+  activity: ["id","date","occurred_at","actor","action","entity_name","change_summary","entity_id","entity_kind","before_data","after_data"],
 };
 export const labels: Record<string,string> = {
   quantity:"Quantity", available:"Available", amount:"Material cost / value", rate:"Cost per base unit",
@@ -28,6 +28,7 @@ export const labels: Record<string,string> = {
   book_quantity:"Book quantity", counted_quantity:"Counted quantity", supplier_amount:"Supplier value", supplier_rate:"Supplier rate",
   suggested_order:"Suggested order", recent_usage:"Last 30 days' usage", reorder_target:"Reorder target", minimum_order:"Minimum order",
   before_data:"Before", after_data:"After", lot:"Supplier lot",age_band:"Age band",closing_rate:"Closing value per base unit",
+  entity_name:"Record",change_summary:"Change details",entity_kind:"Record type",
 };
 const numeric = new Set(["quantity","available","amount","rate","closing_rate","opening_quantity","inward","outward","age_days",
   "issued_quantity","returned_quantity","book_quantity","counted_quantity","supplier_amount","supplier_rate","entered_quantity","minimum","reorder_target","minimum_order","suggested_order","recent_usage"]);
@@ -67,7 +68,7 @@ export const reportSchema = z.object({
 export type Report = z.infer<typeof reportSchema>;
 export type Fact = Record<string, unknown>;
 export type ReportColumn = { field: string; title: string; numeric?: boolean };
-export type ReportDrill = { voucher_id?:string; variant_id?:string; site_id?:string; item_id?:string; subtotal?:boolean; filters?:Report["filters"] };
+export type ReportDrill = { voucher_id?:string; variant_id?:string; site_id?:string; item_id?:string; entity_id?:string; entity_kind?:string; subtotal?:boolean; filters?:Report["filters"] };
 export type ReportResult = { columns: ReportColumn[]; rows: Record<string, string>[]; details: ReportDrill[]; totals: Record<string,string>; count: number };
 
 const SCALE = BigInt(1_000_000);
@@ -90,7 +91,97 @@ function str(value: unknown) {
   if (value === null || value === undefined) return "";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
-function pick(row: Fact, key: string): unknown {
+function record(value:unknown):Fact{return value&&typeof value==="object"&&!Array.isArray(value)?value as Fact:{};}
+function hasAuditValues(value:Fact){return Object.values(value).some(item=>item!==null&&item!==undefined&&item!=="");}
+function auditValue(value:unknown){
+ if(value===null||value===undefined||value==="")return "(blank)";
+ if(typeof value==="boolean")return value?"Yes":"No";
+ if(typeof value==="object")return JSON.stringify(value);
+ return String(value);
+}
+function auditKind(row:Fact){
+ const snapshot=record(row.after_data);
+ const before=record(row.before_data);
+ const action=str(row.action);
+ const raw=String(snapshot.kind??before.kind??action.match(/^master ([a-z_]+)/)?.[1]??"");
+ if(["variant","family","group","unit","location","supplier","reason","field","threshold","preset","series"].includes(raw))return raw;
+ if(action.startsWith("record inventory_masters "))return "master";
+ if(action.includes("voucher")||action.includes("inventory_vouchers")||action.includes("inventory_lines"))return "voucher";
+ if(action.includes("inventory_evidence"))return "evidence";
+ if(action.includes("inventory_reports"))return "report";
+ return raw||"record";
+}
+function auditAction(row:Fact){
+ const action=str(row.action);
+ const before=record(row.before_data),after=record(row.after_data);
+ const kind=auditKind(row);
+ const names:Record<string,string>={variant:"stock item",family:"material family",group:"material group",unit:"unit",location:"location",
+  supplier:"supplier",reason:"movement reason",field:"custom field",threshold:"reorder rule",preset:"voucher preset",series:"number series"};
+ const table=action.match(/^record ([a-z_]+)/)?.[1]??"";
+ const tableNames:Record<string,string>={inventory_grants:"Inventory access",inventory_settings:"Inventory period settings",inventory_series:"Number series",
+  inventory_vouchers:"Voucher",inventory_lines:"Voucher line",inventory_lots:"Stock lot",inventory_lot_stock:"Stock layer",
+  inventory_balances:"Stock balance",inventory_movements:"Stock movement",inventory_costs:"Material cost",inventory_waste_links:"Waste link",
+  inventory_evidence:"Voucher evidence",inventory_reports:"Saved report"};
+ const thing=table==="inventory_masters"?names[kind]??"Inventory master":tableNames[table]??names[kind]??kind;
+ const verb=!hasAuditValues(after)?"deleted":!hasAuditValues(before)?"created":"updated";
+ if(action.startsWith("record "))return `${thing[0].toUpperCase()+thing.slice(1)} ${verb}`;
+ const labels:Record<string,string>={
+  "voucher posted":"Voucher posted","draft saved":"Voucher draft saved","draft cancelled":"Voucher draft cancelled",
+  "voucher reversed":"Voucher reversed","operator grant":"Inventory access changed","period settings":"Inventory period settings changed",
+  "evidence added":"Voucher evidence added","evidence replaced":"Voucher evidence replaced","evidence removed":"Voucher evidence removed",
+  "screen configuration":"Inventory screens configured","report saved":"Inventory report saved","report exported":"Inventory report exported",
+  "inventory reset":"Inventory reset",
+ };
+ if(action.startsWith("master "))return `${thing[0].toUpperCase()+thing.slice(1)} ${verb}`;
+ return labels[action]??action.replaceAll("_"," ").replace(/^./,letter=>letter.toUpperCase());
+}
+function auditEntity(row:Fact){
+ const current=Object.keys(record(row.after_data)).length?record(row.after_data):record(row.before_data);
+ const name=str(current.name||current.number||current.reference||current.filename||current.title);
+ const code=str(current.code);
+ if(name&&code&&name!==code)return `${name} · ${code}`;
+ if(name)return name;
+ const id=str(row.entity_id);
+ return id?`${auditKind(row)} · ${id.slice(0,8)}`:"Inventory record";
+}
+function auditChanges(row:Fact,metadata:ReportFields){
+ const before=record(row.before_data),after=record(row.after_data);
+ if(!hasAuditValues(before))return `${auditAction(row)}${auditEntity(row)?`: ${auditEntity(row)}`:""}.`;
+ if(!hasAuditValues(after))return `${auditAction(row)}: ${auditEntity(row)}.`;
+ const changed:string[]=[];
+ const labels:Record<string,string>={name:"Name",code:"Code",active:"Active",parent_id:"Parent",kind:"Type",state:"Status",
+  movement:"Movement",document_date:"Document date",posting_day:"Posting date",reference:"Reference",reason:"Reason",quantity:"Quantity",
+  value:"Value",version:"Version",contact:"Contact"};
+ for(const key of Object.keys({...before,...after})){
+  if(key==="properties"){
+   const oldProperties=record(before.properties),newProperties=record(after.properties);
+   const propertyLabels:Record<string,string>={length:"Length",width:"Width",thickness:"Thickness",dimension_unit:"Dimension unit",
+    grade:"Grade",finish:"Finish",precision:"Quantity precision",aliases:"Aliases",supplier_sku:"Supplier SKU",barcode:"Barcode",
+    sheet:"Requires sheet dimensions",interchangeable:"Interchangeable dimensions"};
+   const changedProperties=Object.keys({...oldProperties,...newProperties}).filter(property=>property!=="attributes"&&
+    JSON.stringify(oldProperties[property])!==JSON.stringify(newProperties[property]));
+   if(changedProperties.length)changed.push("Specifications: "+changedProperties.map(property=>
+    `${propertyLabels[property]??property} ${auditValue(oldProperties[property])} → ${auditValue(newProperties[property])}`).join(", "));
+   const oldAttributes=record(oldProperties.attributes),newAttributes=record(newProperties.attributes);
+   const changedAttributes=Object.keys({...oldAttributes,...newAttributes}).filter(attribute=>JSON.stringify(oldAttributes[attribute])!==JSON.stringify(newAttributes[attribute]));
+   if(changedAttributes.length)changed.push("Custom fields: "+changedAttributes.map(attribute=>
+    `${metadata["attribute:"+attribute]?.label??attribute} ${auditValue(oldAttributes[attribute])} → ${auditValue(newAttributes[attribute])}`).join(", "));
+  }else if(JSON.stringify(before[key])!==JSON.stringify(after[key])){
+   changed.push(`${labels[key]??key.replaceAll("_"," ")} ${auditValue(before[key])} → ${auditValue(after[key])}`);
+  }
+ }
+ return changed.length?changed.slice(0,6).join("; "):"Record updated.";
+}
+function pick(row: Fact, key: string, metadata:ReportFields={}): unknown {
+  if(key==="action"&&row.action!==undefined)return auditAction(row);
+  if(key==="entity_name")return auditEntity(row);
+  if(key==="change_summary")return auditChanges(row,metadata);
+  if(key==="entity_kind")return auditKind(row);
+  if(key==="occurred_at"&&row.occurred_at){
+   const occurred=new Date(str(row.occurred_at));
+   if(!Number.isNaN(occurred.getTime()))return new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",year:"numeric",
+    hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true}).format(occurred);
+  }
   if (key.startsWith("attribute:")) {
     const attrs = (row.specifications as { attributes?: Fact } | undefined)?.attributes;
     return attrs?.[key.slice(10)];
@@ -121,10 +212,10 @@ function pick(row: Fact, key: string): unknown {
   return row[key];
 }
 const groupIdentities: Record<string,string> = {item:"item_id",site:"site_id",material:"variant_id",location:"location_id",supplier:"supplier_id"};
-function groupFilter(row:Fact,key:string):Report["filters"][number]{
+function groupFilter(row:Fact,key:string,metadata:ReportFields={}):Report["filters"][number]{
   const stable=groupIdentities[key];
   if(stable&&stable in row) return {field:stable,op:row[stable]?"eq":"empty",value:str(row[stable])};
-  return {field:key,op:"eq",value:str(pick(row,key))};
+  return {field:key,op:"eq",value:str(pick(row,key,metadata))};
 }
 
 export function validateReport(input: unknown, fields:ReportFields={}) {
@@ -207,20 +298,20 @@ function matches(value: unknown, {op,value: needle}: z.infer<typeof filterSchema
 }
 function aggregate(rows: Fact[], column: Report["columns"][number], fields:ReportFields) {
   const { field, aggregate: operation, outputUnit } = column;
-  if (operation === "count") return String(rows.filter(r=>str(pick(r,field))!=="").length);
+  if (operation === "count") return String(rows.filter(r=>str(pick(r,field,fields))!=="").length);
   const numberField=isNumeric(field,fields);
   if (!(operation || numberField)) {
-    const values = new Set(rows.map((r)=>str(pick(r,field))));
+    const values = new Set(rows.map((r)=>str(pick(r,field,fields))));
     return values.size === 1 ? values.values().next().value ?? "" : "";
   }
   if (!numberField) return "";
   if (quantities.has(field)&&!outputUnit) {
     const unitKey = field === "entered_quantity" ? "entered_unit" : "unit";
-    if (new Set(rows.map((r) => str(pick(r,unitKey))).filter(Boolean)).size > 1) return "";
+    if (new Set(rows.map((r) => str(pick(r,unitKey,fields))).filter(Boolean)).size > 1) return "";
   }
   const values: bigint[]=[];
   for(const row of rows){
-    const value=decimal(pick(row,field));
+    const value=decimal(pick(row,field,fields));
     if(value===null)continue;
     if(!outputUnit||str(row.unit)===outputUnit){values.push(value);continue;}
     const factors=(row.specifications as { conversions?:Fact }|undefined)?.conversions;
@@ -243,15 +334,17 @@ function aggregate(rows: Fact[], column: Report["columns"][number], fields:Repor
 
 export function buildReport(report: Report, input: Fact[], metadata: ReportFields = {}): ReportResult {
   validateReport(report,metadata);
-  const facts=report.source==="ageing"?input.map(row=>{
+  const masterEntities=report.source==="activity"?new Set(input.filter(row=>str(row.action).startsWith("master ")).map(row=>str(row.entity_id))):new Set<string>();
+  const activityInput=report.source==="activity"?input.filter(row=>!(str(row.action).startsWith("record inventory_masters ")&&masterEntities.has(str(row.entity_id)))):input;
+  const facts=report.source==="ageing"?activityInput.map(row=>{
     const age=row.age_days;
     const band=age==null?"Unknown age":report.ageBands.find(entry=>Number(age)<=entry.through)?.label ??
       (report.ageBands.length ? "Over "+report.ageBands.at(-1)?.through+" days" : "Known age");
     return {...row,age_band:band};
-  }):report.basis==="document"?input.map(row=>({...row,report_date:row.document_date})):input;
+  }):report.basis==="document"?activityInput.map(row=>({...row,report_date:row.document_date})):activityInput;
   const filtered = facts.filter((row)=>{
-    if (report.source === "reorder" && (decimal(pick(row,"suggested_order")) ?? BigInt(0)) <= BigInt(0)) return false;
-    const check = (f: Report["filters"][number]) => matches(pick(row,f.field),f,isNumeric(f.field,metadata));
+    if (report.source === "reorder" && (decimal(pick(row,"suggested_order",metadata)) ?? BigInt(0)) <= BigInt(0)) return false;
+    const check = (f: Report["filters"][number]) => matches(pick(row,f.field,metadata),f,isNumeric(f.field,metadata));
     const decisions = [
       ...report.filters.map(check),
       ...report.filterGroups.filter(g=>g.filters.length).map(g=>g.mode==="any"?g.filters.some(check):g.filters.every(check)),
@@ -263,7 +356,7 @@ export function buildReport(report: Report, input: Fact[], metadata: ReportField
     numeric:isNumeric(c.field,metadata)||c.aggregate==="count"}));
   report.groupBy.forEach((key) => { if (!columns.some(c=>c.field===key)) columns.unshift({field:key,title:title(key)}); });
   const comparisonKey = report.compare === "month" ? "month" : "location";
-  const comparison = report.compare === "none" ? [] : [...new Set(filtered.map(row=>str(pick(row,comparisonKey)) || "Unspecified"))].sort();
+  const comparison = report.compare === "none" ? [] : [...new Set(filtered.map(row=>str(pick(row,comparisonKey,metadata)) || "Unspecified"))].sort();
   if (comparison.length>24) throw new Error("Limit comparisons to 24 periods or locations.");
   const comparisonFields = columns.filter(c=>c.numeric && !report.groupBy.includes(c.field));
   for (const [index, value] of comparison.entries())
@@ -273,16 +366,16 @@ export function buildReport(report: Report, input: Fact[], metadata: ReportField
 
   const groups = new Map<string, Fact[]>();
   filtered.forEach((row,i)=>{
-    const key = report.groupBy.length ? JSON.stringify(report.groupBy.map(k=>groupFilter(row,k).value)) : comparison.length ? "all" : String(i);
+    const key = report.groupBy.length ? JSON.stringify(report.groupBy.map(k=>groupFilter(row,k,metadata).value)) : comparison.length ? "all" : String(i);
     const group = groups.get(key);
     if (group) group.push(row); else groups.set(key,[row]);
   });
   function makeRow(group: Fact[], total=false) {
     const result: Record<string,string> = {};
     for (const c of report.columns) result[c.field] = aggregate(group,c,metadata);
-    if (!total) for (const key of report.groupBy) result[key]=str(pick(group[0],key));
+    if (!total) for (const key of report.groupBy) result[key]=str(pick(group[0],key,metadata));
     for (const [index, value] of comparison.entries()) {
-      const subset = group.filter(row=>(str(pick(row,comparisonKey))||"Unspecified")===value);
+      const subset = group.filter(row=>(str(pick(row,comparisonKey,metadata))||"Unspecified")===value);
       for (const c of report.columns.filter(c=>comparisonFields.some(f=>f.field===c.field)))
         result["compare:"+index+":"+c.field]=aggregate(subset,c,metadata);
     }
@@ -320,11 +413,16 @@ export function buildReport(report: Report, input: Fact[], metadata: ReportField
   for (const c of columns.filter(c=>!c.numeric)) delete totals[c.field];
   function detailFor(group: Fact[]) {
     const detail: ReportDrill = {};
-    for (const field of ["voucher_id","variant_id","site_id","item_id"] as const) {
-      const id = str(pick(group[0],field));
-      if(id && group.every(row=>str(pick(row,field))===id)) detail[field]=id;
+    if(report.source==="activity"){
+      const id=str(group[0].entity_id);
+      if(id)detail.entity_id=id;
+      detail.entity_kind=auditKind(group[0]);
     }
-    if(report.groupBy.length)detail.filters=report.groupBy.map(field=>groupFilter(group[0],field));
+    for (const field of ["voucher_id","variant_id","site_id","item_id"] as const) {
+      const id = str(pick(group[0],field,metadata));
+      if(id && group.every(row=>str(pick(row,field,metadata))===id)) detail[field]=id;
+    }
+    if(report.groupBy.length)detail.filters=report.groupBy.map(field=>groupFilter(group[0],field,metadata));
     return detail;
   }
   const lines: {row:Record<string,string>;detail:ReportDrill}[]=[];
@@ -336,7 +434,7 @@ export function buildReport(report: Report, input: Fact[], metadata: ReportField
     const key=report.groupBy[depth];
     const sections=new Map<string,typeof displayed>();
     for(const item of entries){
-      const groupKey=groupFilter(item.group[0],key).value;
+      const groupKey=groupFilter(item.group[0],key,metadata).value;
       const section=sections.get(groupKey);
       if(section)section.push(item);else sections.set(groupKey,[item]);
     }
@@ -367,7 +465,7 @@ export function defaultReport(source: Source): Report {
     costs:["site","item","material","dimensions","unit","issued_quantity","returned_quantity","quantity","amount"],
     counts:["date","material","location","book_quantity","counted_quantity","quantity","amount","reason"],
     waste:["date","material","location","quantity","amount","already_charged","original_issue","site","reason"],
-    activity:["occurred_at","actor","action"],
+    activity:["occurred_at","actor","action","entity_name","change_summary"],
   };
   return { source, columns:(defaults[source]??catalog[source]).map(field=>({field})),
     groupBy:source==="costs"?["site","item","material","dimensions","unit"]:[], filters:[],drillFilters:[],filterGroups:[],totalFilters:[],formulas:[],subtotals:true,filterMode:"all",period:"fixed",basis:"posting",descending:false,compare:"none",

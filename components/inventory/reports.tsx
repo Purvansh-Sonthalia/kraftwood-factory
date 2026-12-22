@@ -346,6 +346,12 @@ function ReportWorkspace({org,source,entry,entries,fields,site,item,voucher,enti
     }}>{result.rows.map((row,i)=><tr key={i} tabIndex={i===Math.min(activeRow,result.rows.length-1)?0:-1}
       onFocus={()=>setActiveRow(i)} className={result.details[i]?.subtotal?"inv-subtotal":undefined}>{result.columns.map(c=><td key={c.field} className={c.numeric?"inv-numeric":undefined}>{row[c.field]}</td>)}
      <td><div className="inv-controls">
+       {applied.source==="activity"&&result.details[i]?.entity_id&&result.details[i]?.entity_kind==="variant"&&
+        <Link href={href(org,"masters/variant/"+result.details[i].entity_id)}>Open stock item</Link>}
+       {applied.source==="activity"&&result.details[i]?.entity_id&&["family","group","unit","location","supplier","reason","field","threshold","preset","series"].includes(result.details[i]?.entity_kind??"")&&
+        <Link href={href(org,"masters/"+result.details[i].entity_kind+"/"+result.details[i].entity_id)}>Open master</Link>}
+       {applied.source==="activity"&&result.details[i]?.entity_id&&result.details[i]?.entity_kind==="voucher"&&
+        <Link href={href(org,"transactions/"+result.details[i].entity_id)}>Open voucher</Link>}
        {result.details[i]?.voucher_id&&<Link href={href(org,"transactions/"+result.details[i].voucher_id)}>Voucher</Link>}
        {result.details[i]?.variant_id&&<Link href={href(org,"masters/variant/"+result.details[i].variant_id)}>Material</Link>}
        {result.details[i]?.filters&&!result.details[i]?.subtotal&&<button data-drill onClick={()=>{
