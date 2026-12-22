@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { PasswordField } from "@/components/ui/form-fields";
+import { PlatformBackups } from "@/components/platform-backups";
 
 type Organization = { id:string; name:string; is_active:boolean; created_at:string; member_count:number };
 type Membership = { membership_id:string; user_id:string; username:string; full_name:string; role:"owner"|"admin"|"supervisor"; membership_active:boolean; profile_active:boolean };
@@ -16,6 +17,7 @@ async function call<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
 }
 
 export function PlatformAdminAccess({signOut}:{signOut:()=>Promise<void>}){
+  const [tab,setTab]=useState<"organizations"|"backups">("organizations");
   const [organizations,setOrganizations]=useState<Organization[]>([]);
   const [selected,setSelected]=useState("");
   const [members,setMembers]=useState<Membership[]>([]);
@@ -113,6 +115,11 @@ export function PlatformAdminAccess({signOut}:{signOut:()=>Promise<void>}){
       <div><span className="platform-eyebrow">KRAFTWOOD · PLATFORM</span><h1>Organizations &amp; accounts</h1><p>Manage organization access, account roles, and login status across Factory and Attendance.</p></div>
       <div className="platform-head-actions"><button onClick={()=>void refresh()} disabled={busy||loading}>Refresh</button><button onClick={()=>void signOut()}>Sign out</button></div>
     </header>
+    <nav className="platform-admin-tabs" role="tablist" aria-label="Platform admin sections">
+      <button type="button" role="tab" aria-selected={tab==="organizations"} onClick={()=>setTab("organizations")}>Organizations &amp; accounts</button>
+      <button type="button" role="tab" aria-selected={tab==="backups"} onClick={()=>setTab("backups")}>Database backup</button>
+    </nav>
+    {tab==="backups"?<PlatformBackups/>:<>
     <section className="platform-metrics" aria-label="Platform summary">
       <article><small>Organizations</small><strong>{organizations.length}</strong></article>
       <article><small>Active organizations</small><strong>{organizations.filter((org)=>org.is_active).length}</strong></article>
@@ -154,5 +161,6 @@ export function PlatformAdminAccess({signOut}:{signOut:()=>Promise<void>}){
         <footer><button type="button" disabled={busy} onClick={()=>setAddAccountOpen(false)}>Cancel</button><button className="primary" disabled={busy}>{busy?"Creating…":"Create account"}</button></footer>
       </form>
     </dialog>
+    </>}
   </main>;
 }

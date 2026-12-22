@@ -123,6 +123,17 @@
   & .platform-access-head p { max-width: 680px; color: var(--muted); margin: 8px 0 0; }
   & .platform-eyebrow { color: var(--primary); font-weight: 700; letter-spacing: .1em; font-size: 11px; }
   & .platform-head-actions { display: flex; gap: 8px; }
+  & .platform-admin-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid var(--border); }
+  & .platform-admin-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 10px 14px; color: var(--muted); background: transparent; }
+  & .platform-admin-tabs button[aria-selected="true"] { border-bottom-color: var(--primary); color: var(--foreground); font-weight: 700; }
+  & .platform-backups { display: grid; gap: 14px; }
+  & .platform-backup-card { display: grid; gap: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  & .platform-backup-card h3 { margin: 0; }
+  & .platform-backup-card p { color: var(--muted); margin: 6px 0 0; }
+  & .platform-backup-card label { display: grid; gap: 6px; font-size: 13px; }
+  & .platform-backup-card button { width: fit-content; }
+  & .platform-backup-card button.danger { background: #b42318; color: white; }
+  & .platform-backup-card button.danger:disabled { opacity: .5; }
   & .platform-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
   & .platform-metrics article { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
   & .platform-metrics strong { display: block; margin-top: 4px; font-size: 26px; }
