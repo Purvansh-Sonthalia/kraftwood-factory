@@ -940,6 +940,7 @@ function Factory({
           {org.name} · {org.role}
         </small>
       )}
+      {org.role === "owner" && <small role="status">Read-only access</small>}
       {factoryPages.filter((p) => manager || !adminPage(p)).map((p) => (
         <Link key={p} aria-current={page === p || (page === "Item" && p === "Work Items") ? "page" : undefined}
           href={factoryHref({ page: p }, org.id)} onNavigate={navigate}>{p}</Link>

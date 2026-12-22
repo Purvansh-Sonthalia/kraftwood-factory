@@ -1,6 +1,6 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 
-export type OrgAccess = { id:string; name:string; operator:boolean; managing:boolean };
+export type OrgAccess = { id:string; name:string; operator:boolean; managing:boolean; read_only?:boolean };
 export type Master = { id:string; kind:string; name:string; code:string|null; active:boolean; version:number; parent_id:string|null; properties:Record<string,unknown> };
 export type Voucher = { id:string; kind:string; number:string|null; state:string; version:number; document_date?:string|null; posting_day?:string|null; sort_time?:string; reference?:string; supplier_id?:string; reason?:string; notes?:string; series?:string; details?:Record<string,unknown>; lines?:Record<string,unknown>[]; movements?:Record<string,unknown>[]; reversed?:boolean };
 export type Target = { id:string; name:string; code:string; site_id:string; site_name:string; quantity:number|null; kind:string };

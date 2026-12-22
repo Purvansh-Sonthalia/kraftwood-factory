@@ -206,6 +206,7 @@ export function InventoryApp() {
             <span aria-current="page">{visible.find(([id])=>id===page)?.[1]??"Inventory"}</span>}
         </nav>}
         <ErrorText>{failure}</ErrorText>
+          {org.read_only&&<p className="inv-muted" role="status">Owner access is read-only.</p>}
           {page==="settings"?<Settings org={org} hyperadmin={hyperadmin}/>:
           !canOperate?<section className="inv-panel"><h1>Inventory access required</h1><p>Supervisor access is managed in Factory Access.</p>
             <Link href={"/factory-access?org="+org.id}>Factory Access</Link></section>:
