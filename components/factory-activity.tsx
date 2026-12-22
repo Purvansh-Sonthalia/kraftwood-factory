@@ -332,6 +332,7 @@ export function ActivityFeed({ org }: { org: string }) {
             update("events",next.length ? next.join(",") : "none");
           }} /> {label}
         </label>)}
+        <label><a href={"/inventory/activity?org=" + encodeURIComponent(org)}>Inventory</a></label>
       </fieldset>
       <label><input type="checkbox" checked={exclude} onChange={(e) => update("exclude_admins",e.target.checked ? "1" : "")} /> Exclude admins and owners</label>
     </section>
