@@ -7,6 +7,7 @@ import { entryMovement, entryMovements, errorMessage, inv, type Master } from "@
 import { confirmInventoryLeave, ErrorText, Field, InventoryCheck, InventoryConfigureScope, MasterPicker, href, useInventoryLeaveWarning, useRead, WorksheetHeading } from "./shared";
 import { advanceInventoryForm, InventoryShortcuts, ShortcutKey } from "./shortcuts";
 import { InventoryMenu } from "./inventory-menu";
+import { StockItemCsvImport } from "./stock-item-csv-import";
 
 const kinds = {
   variant:"Stock items",family:"Material families",group:"Material groups",unit:"Units",
@@ -28,6 +29,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   const [activeRow,setActiveRow]=useState(0);
   const [extra,setExtra]=useState<Master[]>([]);
   const [listKey,setListKey]=useState(0);
+  const [importOpen,setImportOpen]=useState(false);
   const page=useRead<Master[]>("masters_page",{org,category:selected,search},!!kind&&!id);
   const item=useRead<Master>("get_master",{org,target:id},!!id&&id!=="new");
   const template=useRead<Master>("get_master",{org,target:copy},id==="new"&&!!copy);
@@ -91,6 +93,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
       ...(!display?[{keys:["Alt+C"],label:"Create master",run:()=>router.push(href(org,"masters/"+selected+"/new"))}]:[]),
     ]}/>}
     <WorksheetHeading title={id==="new"&&selected==="variant"?"Stock item creation":kinds[selected]+(display?" · Display":"")}>
+      {selected==="variant"&&!id&&!display&&<button type="button" onClick={()=>setImportOpen(open=>!open)}>{importOpen?"Close CSV import":"Import CSV"}</button>}
       {!id&&!display&&<Link className="inv-primary" href={href(org,"masters/"+selected+"/new")}>Create <span aria-hidden="true">(Alt+C)</span></Link>}
       {!id&&display&&<Link href={href(org,"masters/"+selected)}>Alter items</Link>}
     </WorksheetHeading>
@@ -103,7 +106,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
           if(id==="new")router.push(href(org,"masters/"+selected));
           else{item.refresh();setListKey(k=>k+1);}
         }}/>}
-    </>: <section className="inv-panel inv-stack"><Field label={"Search "+kinds[selected].toLowerCase()}><input ref={searchInput} type="search" placeholder="Search name, code or specification" value={search}
+    </>: <>{importOpen&&selected==="variant"&&<StockItemCsvImport org={org} onClose={()=>setImportOpen(false)} onComplete={()=>page.refresh()}/>}<section className="inv-panel inv-stack"><Field label={"Search "+kinds[selected].toLowerCase()}><input ref={searchInput} type="search" placeholder="Search name, code or specification" value={search}
       onChange={e=>{setSearch(e.target.value);setActiveRow(0);setExtra([]);setMore(true);}}
       onKeyDown={event=>{
         if(["ArrowDown","ArrowUp"].includes(event.key)){
@@ -120,7 +123,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
         <td><Link tabIndex={-1} href={href(org,"masters/"+selected+"/"+row.id,mode)}>{row.name}</Link></td><td>{row.code}</td><td>{row.active?"Active":"Inactive"}</td></tr>)}</tbody></table></div>
       {page.data?.length===0&&<p>No matching masters.</p>}
       {more&&page.data?.length===100&&<button disabled={loading} onClick={()=>void next()}>Load more</button>}
-    </section>}
+    </section></>}
   </>;
 }
 function flag(value:unknown){return value===true;}
