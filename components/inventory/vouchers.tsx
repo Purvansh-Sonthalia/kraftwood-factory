@@ -33,6 +33,7 @@ function formState(voucher?:Voucher,requested?:string):Draft{
   lines:voucher?.lines?.length?voucher.lines.map(line):[line()]};
 }
 export function VoucherList({org}:{org:string}){
+ const router=useRouter();
  const [state,setState]=useState("");
  const [extra,setExtra]=useState<Voucher[]>([]);
  const [finished,setFinished]=useState(false);
@@ -49,7 +50,8 @@ export function VoucherList({org}:{org:string}){
   }catch(e){fail(errorMessage(e));}finally{setBusy(false);}
  }
  return <>
-  <WorksheetHeading title="Voucher register"><Link className="inv-primary" href={href(org,"transactions/new")}>New voucher</Link></WorksheetHeading>
+  <InventoryShortcuts commands={[{keys:["Alt+N"],label:"New voucher",run:()=>router.push(href(org,"transactions/new"))}]}/>
+  <WorksheetHeading title="Voucher register"><Link className="inv-primary" href={href(org,"transactions/new")}>New voucher <span aria-hidden="true">(Alt+N)</span></Link></WorksheetHeading>
   <section className="inv-panel inv-stack"><InventorySelectField label="Voucher state" value={state} onChange={e=>{setState(e.target.value);setExtra([]);setFinished(false);}}>
    <option value="">Any state</option><option value="draft">Draft</option><option value="posted">Posted</option><option value="cancelled">Cancelled</option>
   </InventorySelectField><ErrorText>{error||vouchers.error}</ErrorText><div className="inv-table"><table><thead><tr><th>Voucher</th><th>Movement</th><th>Date</th><th>Reference</th><th>State</th></tr></thead>

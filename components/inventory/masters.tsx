@@ -21,7 +21,6 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   const router=useRouter();
   const copy=query.get("copy");
   const display=query.get("mode")==="display";
-  const directory=query.get("via")==="directory";
   const mode=display?{mode:"display"}:undefined;
   const [search,setSearch]=useState("");
   const searchInput=useRef<HTMLInputElement>(null);
@@ -89,9 +88,10 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
   return <>
     {!id&&<InventoryShortcuts commands={[
       {keys:["Alt+F"],label:"Find master",run:()=>searchInput.current?.focus()},
+      ...(!display?[{keys:["Alt+C"],label:"Create master",run:()=>router.push(href(org,"masters/"+selected+"/new"))}]:[]),
     ]}/>}
     <WorksheetHeading title={id==="new"&&selected==="variant"?"Stock item creation":kinds[selected]+(display?" · Display":"")}>
-      {!id&&!display&&<Link className="inv-primary" href={href(org,"masters/"+selected+"/new")}>Create</Link>}
+      {!id&&!display&&<Link className="inv-primary" href={href(org,"masters/"+selected+"/new")}>Create <span aria-hidden="true">(Alt+C)</span></Link>}
       {!id&&display&&<Link href={href(org,"masters/"+selected)}>Alter items</Link>}
     </WorksheetHeading>
     {id ? <><div className="inv-controls"><Link href={href(org,"masters/"+selected,mode)}>Back to list</Link>
@@ -100,7 +100,7 @@ export function MasterScreen({org,kind,id}:{org:string;kind?:string;id?:string})
       <ErrorText>{template.error}</ErrorText>
       {((id==="new" && (!copy||template.data)) || item.data)&&<MasterEditor key={id+":"+listKey} org={org} kind={selected} existing={item.data}
         readOnly={display&&id!=="new"} template={template.data?.kind===selected?template.data:undefined} onSaved={record=>{
-          if(id==="new")router.push(href(org,directory?"masters":"masters/"+selected+"/"+record.id));
+          if(id==="new")router.push(href(org,"masters/"+selected));
           else{item.refresh();setListKey(k=>k+1);}
         }}/>}
     </>: <section className="inv-panel inv-stack"><Field label={"Search "+kinds[selected].toLowerCase()}><input ref={searchInput} type="search" placeholder="Search name, code or specification" value={search}

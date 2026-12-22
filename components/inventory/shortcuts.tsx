@@ -15,7 +15,8 @@ type Shortcut = {
 function matches(event: KeyboardEvent, shortcut: string) {
   const parts = shortcut.split("+");
   const key = parts.pop();
-  return event.key.toLowerCase() === key?.toLowerCase() &&
+  if (!key || typeof event.key !== "string") return false;
+  return event.key.toLowerCase() === key.toLowerCase() &&
     event.altKey === parts.includes("Alt") && event.ctrlKey === parts.includes("Ctrl") &&
     event.metaKey === parts.includes("Meta") && event.shiftKey === parts.includes("Shift");
 }
